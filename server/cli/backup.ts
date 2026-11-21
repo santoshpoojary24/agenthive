@@ -1,0 +1,38 @@
+// Online, consistent snapshot of the database (safe while the server is running).
+//   npm run backup                 -> ./data/backups/agenthive-<timestamp>.db
+//   npm run backup -- /some/file.db
+// Restore: stop the server, copy the snapshot over <DATA_DIR>/agenthive.db (delete the -wal/-shm files), start again.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from '../lib/sqlite.ts';
+
+const dataDir = path.resolve(process.env.DATA_DIR || './data');
+const source = path.join(dataDir, 'agenthive.db');
+if (!fs.existsSync(source)) {
+  console.error(`No database found at ${source}. Set DATA_DIR to the folder the server uses.`);
+  process.exit(1);
+}
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const target = path.resolve(process.argv[2] || path.join(dataDir, 'backups', `agenthive-${stamp}.db`));
+fs.mkdirSync(path.dirname(target), { recursive: true });
+if (fs.existsSync(target)) {
+  console.error(`Refusing to overwrite ${target}.`);
+  process.exit(1);
+}
+const db = new DatabaseSync(source, { readOnly: true });
+try {
+  db.exec('PRAGMA busy_timeout = 10000');
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+} finally {
+  db.close();
+}
+fs.chmodSync(target, 0o600);
+const check = new DatabaseSync(target, { readOnly: true });
+const ok = (check.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check;
+check.close();
+if (ok !== 'ok') {
+  console.error(`Backup written to ${target} but the integrity check said: ${ok}`);
+  process.exit(2);
+}
+console.log(`Backup written and verified: ${target} (${(fs.statSync(target).size / 1024).toFixed(0)} KB)`);
+console.log('Keep a copy of APP_SECRET too: stored app credentials cannot be decrypted without it.');

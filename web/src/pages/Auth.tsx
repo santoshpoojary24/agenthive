@@ -1,0 +1,290 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { api, errorText } from '../lib/api';
+import { useSession } from '../lib/session';
+import type { User, Workspace } from '../lib/types';
+import { Button, Field, Input, Notice, Loading } from '../ui/kit';
+import { HiveHero } from '../ui/art';
+
+export function AuthFrame({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+  return (
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <aside className="relative hidden overflow-hidden bg-rail p-12 text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-9 place-items-center rounded-[10px] bg-brand">
+            <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden>
+              <path d="M16 6.5l8 4.6v9.8l-8 4.6-8-4.6v-9.8z" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" />
+              <circle cx="16" cy="16" r="2.7" fill="#F2A516" />
+            </svg>
+          </span>
+          <span className="font-display text-xl font-semibold">AgentHive</span>
+        </div>
+        <div className="page-enter relative z-10 max-w-md">
+          <h2 className="font-display text-[2.6rem] font-semibold leading-[1.08] tracking-tight">Hire AI employees who actually do the work.</h2>
+          <ul className="mt-8 space-y-4 text-[16px] text-white/75">
+            <li>They answer your customers on Instagram, WhatsApp and email, in your voice.</li>
+            <li>They use your apps for you, and ask before anything important.</li>
+            <li>They keep working on schedules and triggers while you are away.</li>
+          </ul>
+        </div>
+        <HiveHero className="pointer-events-none absolute -bottom-24 -right-24 w-[25rem] opacity-90 [mask-image:linear-gradient(to_bottom,transparent_6%,black_30%)] xl:w-[29rem]" />
+        <p className="relative z-10 max-w-[15rem] text-sm text-white/50">Your data stays in your workspace. Credentials are encrypted.</p>
+      </aside>
+      <main className="flex items-center justify-center px-5 py-10">
+        <div className="page-enter w-full max-w-[26rem]">
+          <div className="mb-8 flex items-center gap-2 lg:hidden">
+            <span className="grid size-8 place-items-center rounded-[9px] bg-brand">
+              <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden>
+                <path d="M16 6.5l8 4.6v9.8l-8 4.6-8-4.6v-9.8z" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" />
+                <circle cx="16" cy="16" r="2.7" fill="#F2A516" />
+              </svg>
+            </span>
+            <span className="font-display text-lg font-semibold">AgentHive</span>
+          </div>
+          <h1 className="text-[2rem] font-semibold">{title}</h1>
+          {subtitle && <p className="mt-1.5 text-[15px] text-muted">{subtitle}</p>}
+          <div className="mt-7">{children}</div>
+          {footer && <div className="mt-6 text-sm text-muted">{footer}</div>}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+const useAuthConfig = () => useQuery({ queryKey: ['auth-config'], queryFn: () => api.get<{ signupOpen: boolean; firstRun: boolean; googleLogin: boolean }>('/auth/config'), staleTime: 30_000 });
+
+function GoogleButton({ next }: { next: string }) {
+  return (
+    <a href={`/api/auth/google/start?returnTo=${encodeURIComponent(next)}`} className="flex h-[var(--ctl-h)] items-center justify-center gap-2.5 rounded-md border border-line2 bg-panel text-sm font-medium transition-colors hover:bg-panel2">
+      <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
+        <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z" />
+        <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4.1 6.8-10.1 6.8-17.2z" />
+        <path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z" />
+        <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z" />
+      </svg>
+      Continue with Google
+    </a>
+  );
+}
+const OrDivider = () => (
+  <div className="my-5 flex items-center gap-3 text-xs text-faint">
+    <span className="h-px flex-1 bg-line" />
+    or use your email
+    <span className="h-px flex-1 bg-line" />
+  </div>
+);
+
+function useAfterAuth() {
+  const nav = useNavigate();
+  const { setMe } = useSession();
+  const [sp] = useSearchParams();
+  const next = sp.get('next');
+  return (me: { user: User; workspaces: Workspace[] }) => {
+    setMe(me);
+    const safe = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
+    nav(safe ?? (me.workspaces[0] ? `/w/${me.workspaces[0].id}` : '/welcome'), { replace: true });
+  };
+}
+
+type LoginResult = { user: User; workspaces: Workspace[]; recoveryCodesLeft?: number } | { needsTwoFactor: true; challenge: string };
+
+export function Login() {
+  const { user, loading } = useSession();
+  const cfg = useAuthConfig();
+  const [sp] = useSearchParams();
+  const after = useAfterAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(sp.get('error'));
+  // Second step: a code from the authenticator app. The page can arrive here after a Google sign-in (?twofactor=1),
+  // in which case the server already holds the ticket in a cookie and no challenge is needed.
+  const [step, setStep] = useState<'password' | 'code'>(sp.get('twofactor') === '1' ? 'code' : 'password');
+  const [challenge, setChallenge] = useState<string | undefined>();
+  const [code, setCode] = useState('');
+  const [recovery, setRecovery] = useState(false);
+  const next = sp.get('next') ?? '/';
+
+  if (loading || cfg.isLoading) return <Loading />;
+  if (user) return <Navigate to="/" replace />;
+  if (cfg.data?.firstRun) return <Navigate to={`/signup${sp.toString() ? `?${sp}` : ''}`} replace />;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<LoginResult>('/auth/login', { email, password });
+      if ('needsTwoFactor' in r) {
+        setChallenge(r.challenge);
+        setPassword('');
+        setStep('code');
+      } else after(r);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submitCode = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<Exclude<LoginResult, { needsTwoFactor: true }>>('/auth/login/2fa', { challenge, code: code.trim() });
+      after(r);
+    } catch (err) {
+      setError(errorText(err));
+      setCode('');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startOver = () => {
+    setStep('password');
+    setChallenge(undefined);
+    setCode('');
+    setRecovery(false);
+    setError(null);
+  };
+
+  if (step === 'code')
+    return (
+      <AuthFrame
+        title="Enter your code"
+        subtitle={recovery ? 'Type one of the recovery codes you saved. Each one works only once.' : 'Open your authenticator app and type the 6-digit code for AgentHive.'}
+        footer={
+          <button type="button" className="font-medium text-brand hover:underline" onClick={startOver}>
+            Back to sign in
+          </button>
+        }
+      >
+        {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
+        <form onSubmit={submitCode} className="space-y-4">
+          <Field label={recovery ? 'Recovery code' : 'Code from your app'}>
+            <Input
+              key={recovery ? 'rc' : 'otp'}
+              inputMode={recovery ? 'text' : 'numeric'}
+              autoComplete="one-time-code"
+              required
+              autoFocus
+              maxLength={recovery ? 24 : 10}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder={recovery ? 'xxxxx-xxxxx' : '123 456'}
+              className="font-mono tracking-widest"
+              data-testid="code-input"
+            />
+          </Field>
+          <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={code.trim().length < 6}>
+            Sign in
+          </Button>
+        </form>
+        <button
+          type="button"
+          className="mt-4 text-sm font-medium text-brand hover:underline"
+          onClick={() => {
+            setRecovery((v) => !v);
+            setCode('');
+            setError(null);
+          }}
+        >
+          {recovery ? 'Use the code from my app' : 'I lost my phone: use a recovery code'}
+        </button>
+      </AuthFrame>
+    );
+
+  return (
+    <AuthFrame title="Welcome back" subtitle="Sign in to see what your team has been up to." footer={cfg.data?.signupOpen !== false ? <>New here? <Link className="font-medium text-brand hover:underline" to={`/signup${sp.toString() ? `?${sp}` : ''}`}>Create an account</Link></> : undefined}>
+      {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
+      {cfg.data?.googleLogin && (
+        <>
+          <GoogleButton next={next} />
+          <OrDivider />
+        </>
+      )}
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Email">
+          <Input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@business.com" />
+        </Field>
+        <Field label="Password">
+          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <Button type="submit" variant="primary" className="w-full" loading={busy}>
+          Sign in
+        </Button>
+      </form>
+    </AuthFrame>
+  );
+}
+
+export function Signup() {
+  const { user, loading } = useSession();
+  const cfg = useAuthConfig();
+  const [sp] = useSearchParams();
+  const after = useAfterAuth();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const invite = sp.get('invite') ?? undefined;
+  const inviteEmail = sp.get('email') ?? '';
+  useEffect(() => {
+    if (inviteEmail) setEmail(inviteEmail);
+  }, [inviteEmail]);
+
+  if (loading || cfg.isLoading) return <Loading />;
+  if (user) return <Navigate to="/" replace />;
+  const first = cfg.data?.firstRun;
+  const closed = cfg.data && !cfg.data.signupOpen && !invite;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      after(await api.post('/auth/signup', { name, email, password, invite }));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (closed)
+    return (
+      <AuthFrame title="Sign-ups are closed" subtitle="Ask the person who runs this workspace to send you an invite link." footer={<Link className="font-medium text-brand hover:underline" to="/login">Back to sign in</Link>}>
+        <p className="text-sm text-muted">An invite link lets you join their workspace directly.</p>
+      </AuthFrame>
+    );
+  return (
+    <AuthFrame
+      title={first ? 'Set up your AgentHive' : 'Create your account'}
+      subtitle={first ? 'You are the first one here, so this account will manage the whole installation.' : 'It takes a minute. You can add your team later.'}
+      footer={!first ? <>Already have an account? <Link className="font-medium text-brand hover:underline" to={`/login${sp.toString() ? `?${sp}` : ''}`}>Sign in</Link></> : undefined}
+    >
+      {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
+      {cfg.data?.googleLogin && (
+        <>
+          <GoogleButton next={invite ? `/invite/${invite}` : '/'} />
+          <OrDivider />
+        </>
+      )}
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Your name">
+          <Input autoComplete="name" required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Asha Rao" />
+        </Field>
+        <Field label="Email">
+          <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} readOnly={!!inviteEmail} placeholder="you@business.com" />
+        </Field>
+        <Field label="Password" hint="At least 10 characters. A few random words work well.">
+          <Input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <Button type="submit" variant="primary" className="w-full" loading={busy}>
+          {first ? 'Create admin account' : 'Create account'}
+        </Button>
+      </form>
+    </AuthFrame>
+  );
+}

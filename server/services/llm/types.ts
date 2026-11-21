@@ -1,0 +1,80 @@
+export type Tier = 'smart' | 'balanced' | 'economy';
+
+export interface ToolDecl {
+  name: string;
+  description: string;
+  /** JSON Schema (object) describing the arguments. */
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface LlmMessage {
+  role: 'user' | 'assistant' | 'tool';
+  text?: string;
+  toolCalls?: ToolCall[];
+  toolResults?: { id: string; name: string; result: unknown }[];
+  /** Provider-specific payload to replay verbatim (e.g. Gemini parts incl. thought signatures). */
+  raw?: unknown;
+}
+
+export interface LlmRequest {
+  system: string;
+  messages: LlmMessage[];
+  tools?: ToolDecl[];
+  tier: Tier;
+  /** Ask for a JSON response (not combined with tools). */
+  json?: { schema?: Record<string, unknown> };
+  temperature?: number;
+  maxOutputTokens?: number;
+}
+
+export interface LlmResponse {
+  text: string;
+  toolCalls: ToolCall[];
+  usage: { tokensIn: number; tokensOut: number };
+  model: string;
+  raw?: unknown;
+  finishReason?: string;
+}
+
+export interface LlmProvider {
+  readonly name: string;
+  generate(req: LlmRequest): Promise<LlmResponse>;
+  /** Tries one tiny request on one specific model, so "Test my key" can say which models work. Optional. */
+  probe?(model: string): Promise<{ ok: true } | { ok: false; reason: string; kind: LlmError['kind'] }>;
+  /** The models this provider would try, most preferred first, for each tier. Optional (used by "Test my key"). */
+  modelsToProbe?(): string[];
+  /** Returns one vector per input text. Optional: retrieval falls back to keyword search without it. */
+  embed?(texts: string[], kind: 'document' | 'query'): Promise<{ vectors: number[][]; model: string; tokens: number }>;
+}
+
+/** Create a provider for an API key (undefined key = platform default). Return null if none is configured. */
+export type LlmProviderFactory = (apiKey: string | undefined) => LlmProvider | null;
+
+/** What Google said about a "too many requests" answer, so the person is told the real reason and not just "busy". */
+export interface RateDetail {
+  /** zero = this key has no allowance at all for the model, day = today's allowance is used up, minute = too many in a short time. */
+  scope: 'zero' | 'day' | 'minute' | 'unknown';
+  retryAfterSec?: number;
+  model?: string;
+}
+
+export class LlmError extends Error {
+  constructor(
+    message: string,
+    public readonly kind: 'auth' | 'rate_limit' | 'unavailable' | 'blocked' | 'bad_request' | 'empty' | 'not_configured',
+    public readonly status?: number,
+    public readonly detail?: RateDetail,
+  ) {
+    super(message);
+    this.name = 'LlmError';
+  }
+  get retryable() {
+    return this.kind === 'rate_limit' || this.kind === 'unavailable';
+  }
+}

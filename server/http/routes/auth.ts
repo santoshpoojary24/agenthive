@@ -1,0 +1,202 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { RateLimiter } from '../../lib/rate-limit.ts';
+import { notFound, tooMany } from '../../lib/errors.ts';
+import { publicUser } from '../../services/auth.ts';
+import { safeReturn } from '../../services/oauth.ts';
+import type { Services } from '../../container.ts';
+import { actorOf, h, oauthCookieName, parse, parseCookies, requestBase, sessionCookieName, setCookie, twoFactorCookieName } from '../middleware.ts';
+import type { createAuthMiddleware } from '../middleware.ts';
+
+const Email = z.string().trim().min(3).max(200);
+const Signup = z.object({ email: Email, password: z.string().min(1).max(200), name: z.string().trim().min(1).max(100), invite: z.string().max(200).optional() });
+const Login = z.object({ email: Email, password: z.string().min(1).max(200) });
+
+export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddleware>): Router {
+  const r = Router();
+  const cookie = sessionCookieName(svc.config);
+  // Wrong passwords are counted (and paused) per account and per address by the sign-in guard. This only stops floods.
+  const loginIpLimiter = new RateLimiter(15 * 60_000, 100);
+  const signupLimiter = new RateLimiter(60 * 60_000, svc.config.signupRatePerHour);
+
+  const twoFactorCookie = twoFactorCookieName(svc.config);
+  const secondStepIpLimiter = new RateLimiter(15 * 60_000, 30);
+  const sensitiveLimiter = new RateLimiter(15 * 60_000, 20);
+
+  const startSession = (req: any, res: any, userId: string) => {
+    // A new sign-in never reuses a session token that arrived with the request.
+    svc.auth.destroySession(parseCookies(req.headers.cookie)[cookie]);
+    const s = svc.auth.createSession(userId, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    setCookie(res, svc.config, cookie, s.token, { maxAgeSec: svc.config.sessionTtlDays * 86400 });
+  };
+  const limitSensitive = (userId: string) => {
+    if (!sensitiveLimiter.take(userId)) throw tooMany('Too many attempts. Wait a few minutes and try again.');
+  };
+  const me = (userId: string, sessionUser: any) => ({ user: sessionUser, workspaces: svc.workspaces.listForUser(userId) });
+
+  /** Public facts the sign-in page needs. */
+  r.get('/config', (_req, res) => {
+    res.json({
+      signupOpen: svc.auth.signupOpen(),
+      firstRun: svc.auth.userCount() === 0,
+      googleLogin: Boolean(svc.settings.get('google.client_id') && svc.settings.get('google.client_secret')),
+    });
+  });
+
+  r.get('/me', mw.attach, (req, res) => {
+    if (!req.user) return res.json({ user: null, workspaces: [] });
+    res.json(me(req.user.id, req.user));
+  });
+
+  r.post(
+    '/signup',
+    h(async (req, res) => {
+      if (!signupLimiter.take(req.ip || 'x')) throw tooMany('Too many sign-ups from this network. Try again later.');
+      const b = parse(Signup, req.body);
+      const invite = b.invite ? svc.workspaces.previewInvite(b.invite) : undefined;
+      const user = await svc.auth.signup({ email: b.email, password: b.password, name: b.name, inviteEmail: invite?.email });
+      if (b.invite) svc.workspaces.acceptInvite(b.invite, user);
+      startSession(req, res, user.id);
+      res.status(201).json(me(user.id, publicUser(user)));
+    }),
+  );
+
+  r.post(
+    '/login',
+    h(async (req, res) => {
+      const b = parse(Login, req.body);
+      if (!loginIpLimiter.take(req.ip || 'x')) throw tooMany('Too many sign-in attempts. Wait a few minutes and try again.');
+      const user = await svc.auth.login(b.email, b.password, req.ip);
+      if (svc.security.twoFactorEnabled(user.id)) {
+        // Right password, but the second step is still owed: no session yet, only a five-minute ticket.
+        return res.json({ needsTwoFactor: true, challenge: svc.security.createChallenge(user.id, req.ip) });
+      }
+      startSession(req, res, user.id);
+      svc.auth.recordSignIn(user, req.ip, 'password');
+      res.json(me(user.id, publicUser(user)));
+    }),
+  );
+
+  /** Second step of signing in: a code from the authenticator app, or a recovery code. */
+  r.post(
+    '/login/2fa',
+    h(async (req, res) => {
+      if (!secondStepIpLimiter.take(req.ip || 'x')) throw tooMany('Too many attempts. Wait a few minutes and try again.');
+      const b = parse(z.object({ challenge: z.string().max(200).optional(), code: z.string().min(1).max(40) }), req.body);
+      const token = b.challenge || parseCookies(req.headers.cookie)[twoFactorCookie];
+      const out = svc.security.completeChallenge(token, b.code, req.ip);
+      startSession(req, res, out.user.id);
+      setCookie(res, svc.config, twoFactorCookie, '', { maxAgeSec: 0, path: '/api/auth' });
+      svc.auth.recordSignIn(out.user, req.ip, out.how);
+      res.json({ ...me(out.user.id, publicUser(out.user)), recoveryCodesLeft: out.how === 'recovery_code' ? out.recoveryCodesLeft : undefined });
+    }),
+  );
+
+  r.post('/logout', (req, res) => {
+    svc.auth.destroySession(parseCookies(req.headers.cookie)[cookie]);
+    setCookie(res, svc.config, cookie, '', { maxAgeSec: 0 });
+    res.json({ ok: true });
+  });
+
+  r.patch(
+    '/profile',
+    mw.requireUser,
+    h(async (req, res) => {
+      const b = parse(z.object({ name: z.string().trim().min(1).max(100).optional() }), req.body);
+      res.json({ user: svc.auth.updateProfile(req.user!.id, b) });
+    }),
+  );
+
+  r.post(
+    '/password',
+    mw.requireUser,
+    h(async (req, res) => {
+      const b = parse(z.object({ currentPassword: z.string().max(200).optional(), newPassword: z.string().min(1).max(200) }), req.body);
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId); // only matters when there is no password yet
+      await svc.auth.changePassword(req.user!.id, b.currentPassword, b.newPassword, req.user!.sessionId);
+      res.json({ ok: true });
+    }),
+  );
+
+  r.get('/sessions', mw.requireUser, (req, res) => res.json({ sessions: svc.auth.listSessions(req.user!.id, req.user!.sessionId) }));
+  r.post('/sessions/revoke-others', mw.requireUser, (req, res) => {
+    const revoked = svc.auth.revokeOtherSessions(req.user!.id, req.user!.sessionId);
+    if (revoked) svc.audit.log({ actor: actorOf(req), action: 'security.sessions_revoked', target: { type: 'user', id: req.user!.id }, detail: { count: revoked }, ip: req.ip });
+    res.json({ revoked });
+  });
+  r.delete('/sessions/:ref', mw.requireUser, (req, res) => {
+    const ref = String(req.params.ref);
+    const current = svc.auth.listSessions(req.user!.id, req.user!.sessionId).find((s) => s.ref === ref)?.current;
+    if (!svc.auth.revokeSession(req.user!.id, ref, req.user!)) throw notFound('Session');
+    if (current) setCookie(res, svc.config, cookie, '', { maxAgeSec: 0 });
+    res.json({ ok: true, signedOut: Boolean(current) });
+  });
+
+  /* --------------------------- Security page: two-step sign-in --------------------------- */
+  r.get('/security', mw.requireUser, (req, res) => res.json(svc.security.overview(req.user!.id, req.user!.sessionId)));
+  r.post(
+    '/2fa/setup',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId);
+      const b = parse(z.object({ password: z.string().max(200).optional() }), req.body);
+      res.json(await svc.security.beginSetup(req.user!.id, b.password));
+    }),
+  );
+  r.post(
+    '/2fa/enable',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId);
+      const b = parse(z.object({ code: z.string().min(1).max(20) }), req.body);
+      res.json(svc.security.enable(req.user!.id, b.code, req.ip));
+    }),
+  );
+  r.post(
+    '/2fa/disable',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId);
+      const b = parse(z.object({ password: z.string().max(200).optional(), code: z.string().min(1).max(40) }), req.body);
+      await svc.security.disable(req.user!.id, b.password, b.code, req.user!.sessionId, req.ip);
+      res.json({ ok: true });
+    }),
+  );
+  r.post(
+    '/2fa/recovery-codes',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId);
+      const b = parse(z.object({ password: z.string().max(200).optional(), code: z.string().min(1).max(40) }), req.body);
+      res.json(await svc.security.regenerateRecoveryCodes(req.user!.id, b.password, b.code, req.ip));
+    }),
+  );
+
+  /* ------------------------------ invites ------------------------------ */
+  r.get('/invites/:token', h(async (req, res) => res.json(svc.workspaces.previewInvite(String(req.params.token)))));
+  r.post(
+    '/invites/:token/accept',
+    mw.requireUser,
+    h(async (req, res) => {
+      const out = svc.workspaces.acceptInvite(String(req.params.token), req.user!);
+      res.json({ ...out, workspaces: svc.workspaces.listForUser(req.user!.id) });
+    }),
+  );
+
+  /* ------------------------------ Google sign-in ------------------------------ */
+  r.get(
+    '/google/start',
+    h(async (req, res) => {
+      const returnTo = safeReturn(typeof req.query.returnTo === 'string' ? req.query.returnTo : '/');
+      const { url, state } = svc.oauth.startLogin({ returnTo, requestBase: requestBase(req, svc.config) });
+      setCookie(res, svc.config, oauthCookieName(svc.config), state, { maxAgeSec: 600, path: '/api/oauth' });
+      res.redirect(url);
+    }),
+  );
+
+  return r;
+}

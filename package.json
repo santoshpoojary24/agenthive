@@ -1,0 +1,61 @@
+{
+  "name": "agenthive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AgentHive — AI employees, real app connections and n8n-style automations for small businesses.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false server/index.ts",
+    "build": "vite build && esbuild server/index.ts server/cli/backup.ts server/cli/account.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outdir=dist/server --entry-names=[name]",
+    "start": "node dist/server/index.js",
+    "start:tsx": "tsx server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "test:unit": "tsx --test \"test/unit/*.test.ts\"",
+    "test:integration": "tsx --test --test-concurrency=1 \"test/integration/*.test.ts\"",
+    "test:e2e": "tsx e2e/run.ts",
+    "extension": "npm --prefix vscode-extension run package && node scripts/copy-vsix.mjs",
+    "backup": "tsx server/cli/backup.ts",
+    "backup:prod": "node dist/server/backup.js",
+    "account": "tsx server/cli/account.ts",
+    "account:prod": "node dist/server/account.js",
+    "gateway": "esbuild voice-gateway/src/index.ts --bundle --platform=node --format=esm --target=node22 --external:bufferutil --external:utf-8-validate --banner:js=\"import {createRequire as __cr} from 'node:module';const require=__cr(import.meta.url);\" --outfile=voice-gateway/dist/agenthive-gateway.mjs && node scripts/copy-gateway.mjs",
+    "gateway:start": "tsx voice-gateway/src/index.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource-variable/figtree": "^5.3.0",
+    "@google/genai": "^2.32.0",
+    "@tanstack/react-query": "^5.90.0",
+    "@xyflow/react": "^12.8.0",
+    "clsx": "^2.1.1",
+    "express": "^4.21.2",
+    "helmet": "^8.1.0",
+    "lucide-react": "^0.546.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.9.0",
+    "ws": "^8.22.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^5.0.0",
+    "esbuild": "^0.25.0",
+    "playwright": "1.63.0",
+    "qrcode": "^1.5.4",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0"
+  }
+}

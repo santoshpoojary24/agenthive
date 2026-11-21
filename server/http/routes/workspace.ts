@@ -1,0 +1,225 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { badRequest } from '../../lib/errors.ts';
+import { camel } from '../../lib/rows.ts';
+import type { Services } from '../../container.ts';
+import { actorOf, h, parse, requestBase } from '../middleware.ts';
+import type { createAuthMiddleware } from '../middleware.ts';
+
+const Tier = z.enum(['smart', 'balanced', 'economy']);
+const WorkspaceBody = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  businessType: z.string().max(80).optional(),
+  description: z.string().max(2000).optional(),
+  website: z.string().max(300).optional(),
+  timezone: z.string().max(80).optional(),
+  aiTier: Tier.optional(),
+  monthlyBudgetUsd: z.number().min(0).max(100000).optional(),
+});
+
+/** /api/workspaces: list + create */
+export function workspaceListRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddleware>): Router {
+  const r = Router();
+  r.use(mw.requireUser);
+  r.get('/', (req, res) => res.json({ workspaces: svc.workspaces.listForUser(req.user!.id) }));
+  r.post(
+    '/',
+    h(async (req, res) => {
+      const b = parse(WorkspaceBody, req.body);
+      res.status(201).json({ workspace: svc.workspaces.create(req.user!.id, b, actorOf(req)) });
+    }),
+  );
+  return r;
+}
+
+/** /api/w/:wid: everything about one workspace */
+export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddleware>): Router {
+  const r = Router({ mergeParams: true });
+  const admin = mw.workspace('admin');
+  const owner = mw.workspace('owner');
+  const viewer = mw.workspace('viewer');
+
+  r.get(
+    '/',
+    viewer,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      const counts = {
+        inboxUnread: svc.inbox.unreadCount(id),
+        approvalsPending: svc.approvals.pendingCount(id),
+        notificationsUnread: svc.notifications.unreadCount(id, req.user!.id),
+      };
+      res.json({ workspace: svc.workspaces.get(id, req.ws!.role), counts });
+    }),
+  );
+
+  r.patch(
+    '/',
+    admin,
+    h(async (req, res) => {
+      res.json({ workspace: svc.workspaces.update(req.ws!.id, parse(WorkspaceBody, req.body), actorOf(req)) });
+    }),
+  );
+
+  r.delete(
+    '/',
+    owner,
+    h(async (req, res) => {
+      const b = parse(z.object({ confirmName: z.string() }), req.body);
+      if (b.confirmName.trim() !== svc.workspaces.row(req.ws!.id).name) throw badRequest('Type the workspace name exactly to confirm.');
+      await svc.workspaces.remove(req.ws!.id, actorOf(req));
+      res.json({ ok: true });
+    }),
+  );
+
+  r.post('/pause', admin, (req, res) => res.json({ workspace: svc.workspaces.setPaused(req.ws!.id, true, actorOf(req)) }));
+  r.post('/resume', admin, (req, res) => res.json({ workspace: svc.workspaces.setPaused(req.ws!.id, false, actorOf(req)) }));
+
+  r.put(
+    '/ai-key',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({ key: z.string().max(300).nullable() }), req.body);
+      res.json({ workspace: await svc.workspaces.setGeminiKey(req.ws!.id, b.key, actorOf(req)) });
+    }),
+  );
+
+  // "Test my key": one tiny question to each model. Admin only, and slowed down because each call is a real (tiny) request.
+  const aiTestHits = new Map<string, number[]>();
+  r.post(
+    '/ai/test',
+    admin,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      const now = Date.now();
+      const recent = (aiTestHits.get(id) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= 3) throw badRequest('Wait a minute before testing again.');
+      aiTestHits.set(id, [...recent, now]);
+      res.json({ result: await svc.llm.diagnose(id) });
+    }),
+  );
+
+  /* ------------------------------- home overview ------------------------------- */
+  r.get(
+    '/overview',
+    viewer,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      const db = svc.db;
+      const today = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const num = (sql: string, ...a: any[]) => db.get<{ n: number }>(sql, ...a)?.n ?? 0;
+      const agents = num('SELECT COUNT(*) AS n FROM agents WHERE workspace_id = ? AND is_manager = 0', id);
+      const connections = num('SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ?', id);
+      const docs = num('SELECT COUNT(*) AS n FROM knowledge_docs WHERE workspace_id = ?', id);
+      const activeAutomations = num(`SELECT COUNT(*) AS n FROM automations WHERE workspace_id = ? AND status = 'active'`, id);
+      const channels = num(`SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ? AND provider IN ('instagram','whatsapp','telegram')`, id);
+      const aiKey = svc.llm.isConfigured(id);
+      res.json({
+        setup: [
+          { key: 'ai', title: 'Connect your AI', hint: 'Add a Gemini API key so your team can think.', done: aiKey, to: 'settings/ai' },
+          { key: 'team', title: 'Hire your first AI employee', hint: 'Pick a role: support, sales, ops…', done: agents > 0, to: 'team' },
+          { key: 'knowledge', title: 'Teach them about your business', hint: 'Paste FAQs, prices and policies.', done: docs > 0, to: 'knowledge' },
+          { key: 'app', title: 'Connect an app', hint: 'Instagram, WhatsApp, Gmail…', done: connections > 0, to: 'apps' },
+          { key: 'automation', title: 'Turn on an automation', hint: 'e.g. AI replies to customer messages.', done: activeAutomations > 0, to: 'automations' },
+        ],
+        numbers: {
+          tasks24h: num('SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND created_at > ?', id, today),
+          repliesSent24h: num(`SELECT COUNT(*) AS n FROM messages WHERE workspace_id = ? AND direction = 'out' AND sender = 'agent' AND status = 'sent' AND created_at > ?`, id, today),
+          runs24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND created_at > ?`, id, today),
+          failedRuns24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND status = 'failed' AND created_at > ?`, id, today),
+          channels,
+          activeAutomations,
+        },
+        usage: svc.usage.summary(id),
+        pendingApprovals: svc.approvals.list(id, 'pending', 5),
+        recentTasks: svc.agents.listTasks(id, { limit: 8, forUserId: req.user!.id }),
+        recentConversations: svc.inbox.list(id, { limit: 6 }),
+        runs: svc.automations.listRuns(id, { limit: 6 }),
+        ai: { configured: aiKey, source: svc.llm.keySource(id) },
+      });
+    }),
+  );
+
+  /* ------------------------ "Your company" hub: one line per area ------------------------ */
+  r.get(
+    '/company',
+    viewer,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      const db = svc.db;
+      const now = new Date().toISOString();
+      const week = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+      const num = (sql: string, ...a: any[]) => db.get<{ n: number }>(sql, ...a)?.n ?? 0;
+      res.json({
+        inboxUnread: svc.inbox.unreadCount(id),
+        approvalsPending: svc.approvals.pendingCount(id),
+        customers: num('SELECT COUNT(*) AS n FROM people WHERE workspace_id = ?', id),
+        bookingsUpcoming: num(`SELECT COUNT(*) AS n FROM bookings WHERE workspace_id = ? AND status = 'booked' AND start_at >= ?`, id, now),
+        team: num('SELECT COUNT(*) AS n FROM agents WHERE workspace_id = ? AND is_manager = 0', id),
+        calls7d: num('SELECT COUNT(*) AS n FROM voice_calls WHERE workspace_id = ? AND started_at >= ?', id, week),
+        missedCalls7d: num(`SELECT COUNT(*) AS n FROM voice_calls WHERE workspace_id = ? AND status = 'missed' AND started_at >= ?`, id, week),
+        knowledgeDocs: num('SELECT COUNT(*) AS n FROM knowledge_docs WHERE workspace_id = ?', id),
+      });
+    }),
+  );
+
+  /* ----------------------------------- team ----------------------------------- */
+  r.get('/members', viewer, (req, res) => res.json({ members: svc.workspaces.listMembers(req.ws!.id), invites: svc.workspaces.listInvites(req.ws!.id) }));
+  r.patch(
+    '/members/:uid',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({ role: z.enum(['owner', 'admin', 'member', 'viewer']) }), req.body);
+      svc.workspaces.changeRole(req.ws!.id, req.ws!.role, String(req.params.uid), b.role, actorOf(req));
+      res.json({ members: svc.workspaces.listMembers(req.ws!.id) });
+    }),
+  );
+  r.delete(
+    '/members/:uid',
+    viewer,
+    h(async (req, res) => {
+      const target = String(req.params.uid);
+      // anyone may leave; removing others needs admin
+      if (target !== req.user!.id && !['owner', 'admin'].includes(req.ws!.role)) throw badRequest('Only admins can remove other people.');
+      svc.workspaces.removeMember(req.ws!.id, req.ws!.role, target, actorOf(req));
+      res.json({ ok: true });
+    }),
+  );
+  r.post(
+    '/invites',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({ email: z.string().max(200), role: z.enum(['admin', 'member', 'viewer']).default('member') }), req.body);
+      const inv = svc.workspaces.invite(req.ws!.id, req.user!.id, b.email, b.role, actorOf(req));
+      const link = `${requestBase(req, svc.config).replace(/\/+$/, '')}/invite/${inv.token}`;
+      res.status(201).json({ invite: { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt }, link });
+    }),
+  );
+  r.delete('/invites/:id', admin, (req, res) => {
+    svc.workspaces.revokeInvite(req.ws!.id, String(req.params.id), actorOf(req));
+    res.json({ ok: true });
+  });
+
+  /* ------------------------------ notifications etc ------------------------------ */
+  r.get('/notifications', viewer, (req, res) => res.json({ notifications: svc.notifications.list(req.ws!.id, req.user!.id, 50).map(camel), unread: svc.notifications.unreadCount(req.ws!.id, req.user!.id) }));
+  r.post(
+    '/notifications/read',
+    viewer,
+    h(async (req, res) => {
+      const b = parse(z.object({ id: z.string().max(64).optional() }), req.body ?? {});
+      svc.notifications.markRead(req.ws!.id, req.user!.id, b.id);
+      res.json({ ok: true });
+    }),
+  );
+  r.get(
+    '/activity',
+    viewer,
+    h(async (req, res) => {
+      const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), before: z.coerce.number().int().optional(), prefix: z.string().max(40).optional() }), req.query);
+      res.json({ entries: svc.audit.list(req.ws!.id, { limit: q.limit, beforeId: q.before, actionPrefix: q.prefix }) });
+    }),
+  );
+  r.get('/usage', viewer, (req, res) => res.json(svc.usage.summary(req.ws!.id)));
+
+  return r;
+}

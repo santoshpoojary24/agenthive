@@ -1,0 +1,228 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+
+const bool = (def: boolean) =>
+  z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => (v === undefined || v === '' ? def : v === true || v === 'true' || v === '1'));
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+  HOST: z.string().default('0.0.0.0'),
+  /** Public base URL (used for OAuth redirects and webhook URLs). e.g. https://app.example.com */
+  APP_URL: z.string().url().optional(),
+  DATA_DIR: z.string().default('./data'),
+  /** Master key used to encrypt stored credentials. Required (32+ chars) in production. */
+  APP_SECRET: z.string().optional(),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  ALLOW_SIGNUP: bool(true),
+  TRUST_PROXY: bool(false),
+  /** Allow the HTTP node / URL import to reach private network addresses (off by default: SSRF protection). */
+  ALLOW_PRIVATE_NETWORK_REQUESTS: bool(false),
+  COOKIE_SECURE: z.string().optional(),
+  /** New accounts allowed per hour from one IP address. */
+  SIGNUP_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(20),
+  /** Booking requests allowed per hour from one address on the public booking page (the "Use on your website" feature). */
+  PUBLIC_BOOKING_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(10),
+
+  GEMINI_API_KEY: z.string().optional(),
+  // Explicit model IDs (Google's docs, Nov 2026). The -latest aliases are not documented any more, so they are not relied on.
+  // Smart = Gemini 4 Argon, which Google sells on paid plans only: a free key falls back to the next model by itself.
+  GEMINI_MODEL_SMART: z.string().default('gemini-4-argon'),
+  GEMINI_MODEL_BALANCED: z.string().default('gemini-3.8-flash'),
+  GEMINI_MODEL_ECONOMY: z.string().default('gemini-3.5-flash-lite'),
+  // Tried after the three above when a model is out of quota or overloaded: they have their own allowance.
+  GEMINI_FALLBACK_MODELS: z.string().default('gemini-3.6-flash,gemini-3.1-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite'),
+  GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
+  GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
+  GEMINI_VIDEO_MODEL: z.string().default('gemini-omni-1.1-flash'),
+  /** Most AI videos one workspace may make per day: video is the most expensive thing the AI does. */
+  VIDEO_MAX_PER_DAY: z.coerce.number().int().min(0).max(500).default(5),
+  GEMINI_LIVE_URL: z.string().default('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'),
+
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  RUN_TIMEOUT_SECONDS: z.coerce.number().int().min(10).default(600),
+  AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(12),
+
+  // Optional platform-level OAuth apps / webhook secrets (can also be entered in Settings → Server)
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  META_APP_ID: z.string().optional(),
+  META_APP_SECRET: z.string().optional(),
+  META_WEBHOOK_VERIFY_TOKEN: z.string().optional(),
+  SLACK_CLIENT_ID: z.string().optional(),
+  SLACK_CLIENT_SECRET: z.string().optional(),
+  GITHUB_CLIENT_ID: z.string().optional(),
+  GITHUB_CLIENT_SECRET: z.string().optional(),
+  NOTION_CLIENT_ID: z.string().optional(),
+  NOTION_CLIENT_SECRET: z.string().optional(),
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
+});
+
+/** Upstream API base URLs. Overridable so tests (and proxies) can redirect traffic. */
+export const DEFAULT_ENDPOINTS = {
+  gemini: 'https://generativelanguage.googleapis.com',
+  instagramGraph: 'https://graph.instagram.com',
+  instagramApi: 'https://api.instagram.com',
+  instagramAuth: 'https://www.instagram.com/oauth/authorize',
+  facebookGraph: 'https://graph.facebook.com',
+  googleAuth: 'https://accounts.google.com/o/oauth2/v2/auth',
+  googleToken: 'https://oauth2.googleapis.com/token',
+  googleUserinfo: 'https://openidconnect.googleapis.com/v1/userinfo',
+  gmail: 'https://gmail.googleapis.com',
+  googleSheets: 'https://sheets.googleapis.com',
+  googleDrive: 'https://www.googleapis.com',
+  googleCalendar: 'https://www.googleapis.com',
+  slackAuth: 'https://slack.com/oauth/v2/authorize',
+  slackApi: 'https://slack.com/api',
+  githubAuth: 'https://github.com/login/oauth/authorize',
+  githubToken: 'https://github.com/login/oauth/access_token',
+  githubApi: 'https://api.github.com',
+  notionAuth: 'https://api.notion.com/v1/oauth/authorize',
+  notionApi: 'https://api.notion.com',
+  telegramApi: 'https://api.telegram.org',
+  razorpayApi: 'https://api.razorpay.com',
+  twilioApi: 'https://api.twilio.com',
+  youtubeApi: 'https://www.googleapis.com',
+  xAuth: 'https://x.com/i/oauth2/authorize',
+  xApi: 'https://api.x.com',
+  blueskyApi: 'https://bsky.social',
+  discordApi: 'https://discord.com',
+} as const;
+export type Endpoints = Record<keyof typeof DEFAULT_ENDPOINTS, string>;
+
+export type Config = {
+  env: 'development' | 'production' | 'test';
+  port: number;
+  host: string;
+  appUrl?: string;
+  dataDir: string;
+  dbPath: string;
+  appSecret: string;
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+  sessionTtlDays: number;
+  allowSignup: boolean;
+  trustProxy: boolean;
+  allowPrivateNetwork: boolean;
+  cookieSecure: boolean;
+  signupRatePerHour: number;
+  publicBookingRatePerHour: number;
+  videoMaxPerDay: number;
+  gemini: {
+    apiKey?: string;
+    models: { smart: string; balanced: string; economy: string };
+    fallbackModels: string[];
+    embeddingModel: string;
+    /** Real-time voice model and WebSocket address (the address is only changed in tests). */
+    liveModel: string;
+    /** Text-to-video model (Gemini Omni). */
+    videoModel: string;
+    liveUrl: string;
+  };
+  workerConcurrency: number;
+  runTimeoutSeconds: number;
+  agentMaxSteps: number;
+  platform: Record<string, string | undefined>;
+  endpoints: Endpoints;
+};
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<Config> = {}): Config {
+  const parsed = EnvSchema.safeParse(env);
+  if (!parsed.success) {
+    const msg = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+    throw new Error(`Invalid environment configuration:\n${msg}`);
+  }
+  const e = parsed.data;
+  const dataDir = path.resolve(overrides.dataDir ?? e.DATA_DIR);
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dataDir, 0o700); // the database, backups and the dev secret live here: nobody else on the machine needs to look
+  } catch {
+    /* not every file system supports modes */
+  }
+
+  let appSecret = overrides.appSecret ?? e.APP_SECRET;
+  if (!appSecret) {
+    if (e.NODE_ENV === 'production') {
+      throw new Error('APP_SECRET is required in production (use a random string of 32+ characters, e.g. `openssl rand -base64 48`).');
+    }
+    // Development convenience: generate once and keep it next to the database.
+    const secretFile = path.join(dataDir, '.app-secret');
+    if (fs.existsSync(secretFile)) appSecret = fs.readFileSync(secretFile, 'utf8').trim();
+    else {
+      appSecret = crypto.randomBytes(48).toString('base64url');
+      fs.writeFileSync(secretFile, appSecret, { mode: 0o600 });
+    }
+  }
+  if (appSecret.length < 32) throw new Error('APP_SECRET must be at least 32 characters.');
+
+  const appUrl = overrides.appUrl ?? e.APP_URL?.replace(/\/+$/, '');
+  const cookieSecure =
+    overrides.cookieSecure ?? (e.COOKIE_SECURE !== undefined ? e.COOKIE_SECURE === 'true' : Boolean(appUrl?.startsWith('https://')));
+
+  const base: Config = {
+    env: e.NODE_ENV,
+    port: e.PORT,
+    host: e.HOST,
+    appUrl,
+    dataDir,
+    dbPath: path.join(dataDir, 'agenthive.db'),
+    appSecret,
+    logLevel: e.LOG_LEVEL,
+    sessionTtlDays: e.SESSION_TTL_DAYS,
+    allowSignup: e.ALLOW_SIGNUP,
+    trustProxy: e.TRUST_PROXY,
+    allowPrivateNetwork: e.ALLOW_PRIVATE_NETWORK_REQUESTS,
+    cookieSecure,
+    signupRatePerHour: e.SIGNUP_RATE_PER_HOUR,
+    publicBookingRatePerHour: e.PUBLIC_BOOKING_RATE_PER_HOUR,
+    videoMaxPerDay: e.VIDEO_MAX_PER_DAY,
+    gemini: {
+      apiKey: e.GEMINI_API_KEY && e.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' ? e.GEMINI_API_KEY : undefined,
+      models: { smart: e.GEMINI_MODEL_SMART, balanced: e.GEMINI_MODEL_BALANCED, economy: e.GEMINI_MODEL_ECONOMY },
+      fallbackModels: e.GEMINI_FALLBACK_MODELS.split(',').map((m) => m.trim()).filter(Boolean),
+      embeddingModel: e.GEMINI_EMBEDDING_MODEL,
+      liveModel: e.GEMINI_LIVE_MODEL,
+      videoModel: e.GEMINI_VIDEO_MODEL,
+      liveUrl: e.GEMINI_LIVE_URL,
+    },
+    workerConcurrency: e.WORKER_CONCURRENCY,
+    runTimeoutSeconds: e.RUN_TIMEOUT_SECONDS,
+    agentMaxSteps: e.AGENT_MAX_STEPS,
+    platform: {
+      'google.client_id': e.GOOGLE_CLIENT_ID,
+      'google.client_secret': e.GOOGLE_CLIENT_SECRET,
+      'meta.app_id': e.META_APP_ID,
+      'meta.app_secret': e.META_APP_SECRET,
+      'meta.verify_token': e.META_WEBHOOK_VERIFY_TOKEN,
+      'slack.client_id': e.SLACK_CLIENT_ID,
+      'slack.client_secret': e.SLACK_CLIENT_SECRET,
+      'github.client_id': e.GITHUB_CLIENT_ID,
+      'github.client_secret': e.GITHUB_CLIENT_SECRET,
+      'notion.client_id': e.NOTION_CLIENT_ID,
+      'notion.client_secret': e.NOTION_CLIENT_SECRET,
+      'x.client_id': e.X_CLIENT_ID,
+      'x.client_secret': e.X_CLIENT_SECRET,
+    },
+    endpoints: { ...DEFAULT_ENDPOINTS },
+  };
+  const { platform, endpoints, gemini, ...rest } = overrides;
+  return {
+    ...base,
+    ...rest,
+    appSecret,
+    appUrl,
+    cookieSecure,
+    dataDir,
+    dbPath: overrides.dbPath ?? base.dbPath,
+    gemini: { ...base.gemini, ...(gemini ?? {}) },
+    platform: { ...base.platform, ...(platform ?? {}) },
+    endpoints: { ...base.endpoints, ...(endpoints ?? {}) },
+  };
+}

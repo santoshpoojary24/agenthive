@@ -1,0 +1,25 @@
+services:
+  agenthive:
+    build: .
+    image: agenthive:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Put an HTTPS reverse proxy (Caddy, nginx, Cloudflare Tunnel…) in front of this port.
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - agenthive-data:/data
+    stop_grace_period: 30s
+    # Hardening: even if someone found a way to run code inside the app, there is little to work with.
+    init: true # proper signal handling and no leftover processes
+    read_only: true # the program files cannot be changed; only /data (and /tmp) can be written
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid
+    cap_drop: [ALL] # no special Linux powers
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 1g
+
+volumes:
+  agenthive-data:

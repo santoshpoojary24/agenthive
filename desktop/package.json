@@ -1,0 +1,34 @@
+{
+  "name": "agenthive-desktop",
+  "productName": "AgentHive",
+  "version": "1.0.0",
+  "description": "AgentHive for your desktop: connect to your AgentHive server, or run AgentHive on this computer.",
+  "author": "AgentHive",
+  "homepage": "https://github.com/agenthive/agenthive",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "start": "npm run build && electron .",
+    "stage": "node scripts/stage-server.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "pack": "npm run build && electron-builder --dir --publish never",
+    "dist": "npm run build && electron-builder --publish never",
+    "smoke": "npm run build && xvfb-run -a npx tsx scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "electron": "45.4.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

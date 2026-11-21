@@ -1,0 +1,27 @@
+div.react-flow.ah-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--line-strong);
+  --xy-edge-stroke-selected: var(--brand);
+  --xy-edge-label-color: var(--muted);
+  --xy-edge-label-background-color: var(--bg);
+  --xy-connectionline-stroke: var(--brand);
+  --xy-handle-background-color: var(--panel);
+  --xy-handle-border-color: var(--line-strong);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--panel-2);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--line);
+  --xy-minimap-background-color: var(--panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent);
+  --xy-selection-background-color: color-mix(in srgb, var(--brand) 10%, transparent);
+  --xy-selection-border: 1px dashed var(--brand);
+}
+.ah-flow .react-flow__edge-path { stroke-width: 1.75; }
+.ah-flow .react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.5; }
+.ah-flow .react-flow__edge-text { font-size: 11px; font-weight: 600; fill: var(--muted); }
+.ah-flow .react-flow__handle { width: 12px; height: 12px; border-width: 2px; }
+.ah-flow .react-flow__handle.connectingto, .ah-flow .react-flow__handle:hover { background: var(--brand); border-color: var(--brand); }
+.ah-flow .react-flow__controls { box-shadow: var(--shadow); border-radius: 8px; overflow: hidden; }
+.ah-flow .react-flow__minimap { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ah-flow .react-flow__node:focus-visible > div { outline: 2px solid var(--brand); outline-offset: 2px; }

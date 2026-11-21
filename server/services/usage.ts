@@ -1,0 +1,156 @@
+import { type Db, nowIso } from '../db/index.ts';
+import { newId } from '../lib/crypto.ts';
+import { AppError } from '../lib/errors.ts';
+import type { NotificationService } from './notifications.ts';
+
+/**
+ * USD per 1M tokens. These are estimates used for budgeting (Google's public list prices, Nov 2026); check your Google billing.
+ * Some prices are scheduled to change, so a row can carry the date from which a higher price applies.
+ */
+interface Price {
+  input: number;
+  output: number;
+}
+const RULES: { match: RegExp; price: Price; from?: { date: string; price: Price } }[] = [
+  { match: /embedding/, price: { input: 0.15, output: 0 } },
+  { match: /live|native-audio/, price: { input: 3, output: 12 } }, // audio is priced well above text
+  { match: /argon/, price: { input: 2, output: 10 }, from: { date: '2026-12-01', price: { input: 4, output: 20 } } },
+  { match: /3\.(8|6|7)-flash(?!-lite)/, price: { input: 0.75, output: 3.75 }, from: { date: '2027-01-01', price: { input: 1.5, output: 7.5 } } },
+  { match: /3\.5-flash-lite/, price: { input: 0.3, output: 2.5 } },
+  { match: /3\.1-flash-lite/, price: { input: 0.25, output: 1.5 } },
+  { match: /flash-lite/, price: { input: 0.1, output: 0.4 } },
+  { match: /flash/, price: { input: 0.3, output: 2.5 } },
+  { match: /pro/, price: { input: 1.25, output: 10 } },
+];
+export function priceFor(model: string, now: Date = new Date()): Price {
+  const m = model.toLowerCase();
+  for (const r of RULES) {
+    if (!r.match.test(m)) continue;
+    return r.from && now.toISOString() >= r.from.date ? r.from.price : r.price;
+  }
+  return { input: 0.75, output: 3.75 }; // an unknown (probably newer) model: assume a mid-priced one rather than free
+}
+
+export function costOf(model: string, tokensIn: number, tokensOut: number): number {
+  const p = priceFor(model);
+  return (tokensIn / 1_000_000) * p.input + (tokensOut / 1_000_000) * p.output;
+}
+
+export class BudgetError extends AppError {
+  constructor(message: string, public readonly scope: 'workspace' | 'agent' | 'paused') {
+    super(402, scope === 'paused' ? 'workspace_paused' : 'budget_exceeded', message);
+  }
+}
+
+const monthStart = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+};
+
+export class UsageService {
+  constructor(private readonly db: Db, private readonly notifications: NotificationService) {}
+
+  record(u: {
+    workspaceId: string;
+    agentId?: string | null;
+    taskId?: string | null;
+    runId?: string | null;
+    purpose: string;
+    model: string;
+    tokensIn: number;
+    tokensOut: number;
+  }): number {
+    const cost = costOf(u.model, u.tokensIn, u.tokensOut);
+    this.db.run(
+      `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      newId('use'),
+      u.workspaceId,
+      u.agentId ?? null,
+      u.taskId ?? null,
+      u.runId ?? null,
+      u.purpose,
+      u.model,
+      u.tokensIn,
+      u.tokensOut,
+      cost,
+      nowIso(),
+    );
+    this.warnIfNeeded(u.workspaceId);
+    return cost;
+  }
+
+  monthSpend(workspaceId: string): number {
+    return this.db.get<{ s: number | null }>('SELECT SUM(cost_usd) AS s FROM usage_ledger WHERE workspace_id = ? AND created_at >= ?', workspaceId, monthStart())?.s ?? 0;
+  }
+
+  agentMonthSpend(agentId: string): number {
+    return this.db.get<{ s: number | null }>('SELECT SUM(cost_usd) AS s FROM usage_ledger WHERE agent_id = ? AND created_at >= ?', agentId, monthStart())?.s ?? 0;
+  }
+
+  /** Throws when AI work must not start: workspace paused (kill switch) or a budget hit 100%. */
+  assertCanSpend(workspaceId: string, agentId?: string | null): void {
+    const ws = this.db.get<{ paused: number; monthly_budget_usd: number }>('SELECT paused, monthly_budget_usd FROM workspaces WHERE id = ?', workspaceId);
+    if (!ws) throw new AppError(404, 'not_found', 'Workspace not found.');
+    if (ws.paused) throw new BudgetError('This workspace is paused. Resume it in Settings to let your team work again.', 'paused');
+    const spent = this.monthSpend(workspaceId);
+    if (ws.monthly_budget_usd > 0 && spent >= ws.monthly_budget_usd) {
+      throw new BudgetError(
+        'The monthly AI budget is used up. Raise it in Settings → Budget to continue.',
+        'workspace',
+      );
+    }
+    if (agentId) {
+      const a = this.db.get<{ monthly_budget_usd: number | null; name: string }>('SELECT monthly_budget_usd, name FROM agents WHERE id = ?', agentId);
+      if (a?.monthly_budget_usd && this.agentMonthSpend(agentId) >= a.monthly_budget_usd) {
+        throw new BudgetError(`${a.name} has reached their monthly budget. Raise it on their profile to continue.`, 'agent');
+      }
+    }
+  }
+
+  private warnIfNeeded(workspaceId: string) {
+    const ws = this.db.get<{ monthly_budget_usd: number }>('SELECT monthly_budget_usd FROM workspaces WHERE id = ?', workspaceId);
+    if (!ws || ws.monthly_budget_usd <= 0) return;
+    const pct = this.monthSpend(workspaceId) / ws.monthly_budget_usd;
+    const month = new Date().toISOString().slice(0, 7);
+    if (pct >= 1) {
+      this.notifications.create({
+        workspaceId,
+        kind: 'budget',
+        title: `Monthly AI budget reached (${month})`,
+        body: 'Your team has stopped starting new AI work. Raise the budget in Settings to continue.',
+        link: '/settings/budget',
+        dedupe: true,
+      });
+    } else if (pct >= 0.8) {
+      this.notifications.create({
+        workspaceId,
+        kind: 'budget',
+        title: `80% of the monthly AI budget used (${month})`,
+        body: 'Consider raising the budget so nothing stops mid-month.',
+        link: '/settings/budget',
+        dedupe: true,
+      });
+    }
+  }
+
+  summary(workspaceId: string) {
+    const ws = this.db.get<{ monthly_budget_usd: number }>('SELECT monthly_budget_usd FROM workspaces WHERE id = ?', workspaceId);
+    const spent = this.monthSpend(workspaceId);
+    const byAgentRows = this.db.all<{ agent_id: string | null; name: string | null; cost: number; tin: number; tout: number }>(
+      `SELECT u.agent_id, a.name, SUM(u.cost_usd) AS cost, SUM(u.tokens_in) AS tin, SUM(u.tokens_out) AS tout
+       FROM usage_ledger u LEFT JOIN agents a ON a.id = u.agent_id
+       WHERE u.workspace_id = ? AND u.created_at >= ? GROUP BY u.agent_id ORDER BY cost DESC`,
+      workspaceId,
+      monthStart(),
+    );
+    const byDay = this.db.all<{ day: string; cost: number }>(
+      `SELECT substr(created_at, 1, 10) AS day, SUM(cost_usd) AS cost FROM usage_ledger
+       WHERE workspace_id = ? AND created_at >= ? GROUP BY day ORDER BY day`,
+      workspaceId,
+      monthStart(),
+    );
+    const byAgent = byAgentRows.map((r) => ({ agentId: r.agent_id, name: r.name, costUsd: r.cost, tokensIn: r.tin, tokensOut: r.tout }));
+    return { month: monthStart().slice(0, 7), budgetUsd: ws?.monthly_budget_usd ?? 0, spentUsd: spent, byAgent, byDay: byDay.map((d) => ({ day: d.day, costUsd: d.cost })) };
+  }
+}

@@ -1,0 +1,51 @@
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['desktop-v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Build the server and the website
+        run: |
+          npm ci
+          npm run build
+      - name: Test the desktop app
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Package
+        working-directory: desktop
+        run: |
+          npm run build
+          npm run stage
+          npm run dist
+        env:
+          # Installers are unsigned. To sign them, add your certificates as secrets and see https://www.electron.build/code-signing
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agenthive-desktop-${{ matrix.os }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.dmg
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+          if-no-files-found: error

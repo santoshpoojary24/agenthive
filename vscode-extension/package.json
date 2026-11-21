@@ -1,0 +1,232 @@
+{
+  "name": "agenthive-vscode",
+  "displayName": "AgentHive",
+  "description": "Chat with the AgentHive AI Engineer from VS Code, review the files it proposes, and keep an eye on your AgentHive workflows.",
+  "version": "0.1.0",
+  "publisher": "agenthive",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Other"
+  ],
+  "keywords": [
+    "agenthive",
+    "ai",
+    "chat",
+    "workflows",
+    "automation"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:agenthive.chats",
+    "onView:agenthive.workflows",
+    "onView:agenthive.runs",
+    "onView:agenthive.team",
+    "onCommand:agenthive.signIn",
+    "onCommand:agenthive.openChat",
+    "onCommand:agenthive.newChat"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Sharing project context and applying files need a folder on a real disk (not a virtual file system)."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "agenthive.signIn",
+        "category": "AgentHive",
+        "title": "Sign In"
+      },
+      {
+        "command": "agenthive.signOut",
+        "category": "AgentHive",
+        "title": "Sign Out"
+      },
+      {
+        "command": "agenthive.switchServer",
+        "category": "AgentHive",
+        "title": "Switch Server"
+      },
+      {
+        "command": "agenthive.openChat",
+        "category": "AgentHive",
+        "title": "Open Engineer Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agenthive.newChat",
+        "category": "AgentHive",
+        "title": "New Engineer Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "agenthive.openChatSession",
+        "category": "AgentHive",
+        "title": "Open Engineer Chat Session"
+      },
+      {
+        "command": "agenthive.openAutomation",
+        "category": "AgentHive",
+        "title": "Open in AgentHive",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "agenthive.openWebsite",
+        "category": "AgentHive",
+        "title": "Open Website"
+      },
+      {
+        "command": "agenthive.refresh",
+        "category": "AgentHive",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agenthive.showMenu",
+        "category": "AgentHive",
+        "title": "Show Menu"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agenthive",
+          "title": "AgentHive",
+          "icon": "media/hive.svg"
+        }
+      ]
+    },
+    "views": {
+      "agenthive": [
+        {
+          "id": "agenthive.chats",
+          "name": "Engineer chats"
+        },
+        {
+          "id": "agenthive.workflows",
+          "name": "Workflows"
+        },
+        {
+          "id": "agenthive.runs",
+          "name": "Recent runs"
+        },
+        {
+          "id": "agenthive.team",
+          "name": "AI team"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "agenthive.chats",
+        "contents": "Sign in with your AgentHive account to chat with the AI Engineer.\n[Sign In](command:agenthive.signIn)\nYou approve the sign-in in your browser. No password is typed into the editor.",
+        "when": "!agenthive.signedIn"
+      },
+      {
+        "view": "agenthive.workflows",
+        "contents": "Sign in to see your team's workflows.\n[Sign In](command:agenthive.signIn)",
+        "when": "!agenthive.signedIn"
+      },
+      {
+        "view": "agenthive.runs",
+        "contents": "Sign in to see recent workflow runs.\n[Sign In](command:agenthive.signIn)",
+        "when": "!agenthive.signedIn"
+      },
+      {
+        "view": "agenthive.team",
+        "contents": "Sign in to see your AI team.\n[Sign In](command:agenthive.signIn)",
+        "when": "!agenthive.signedIn"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "agenthive.openChatSession",
+          "when": "false"
+        },
+        {
+          "command": "agenthive.openAutomation",
+          "when": "false"
+        },
+        {
+          "command": "agenthive.signOut",
+          "when": "agenthive.signedIn"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "agenthive.newChat",
+          "when": "view == agenthive.chats && agenthive.signedIn",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agenthive.refresh",
+          "when": "view =~ /^agenthive\\./ && agenthive.signedIn",
+          "group": "navigation@9"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agenthive.openAutomation",
+          "when": "view == agenthive.workflows && viewItem == automation",
+          "group": "inline"
+        },
+        {
+          "command": "agenthive.openAutomation",
+          "when": "view == agenthive.workflows && viewItem == automation",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AgentHive",
+      "properties": {
+        "agenthive.serverUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "The address of your AgentHive server, for example `https://agenthive.example.com`. Only `https://` addresses are accepted, plus `http://localhost` for local testing. Leave it empty and the extension asks you the first time you sign in."
+        },
+        "agenthive.context.shareFileNames": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "When you start an Engineer chat, also send a list of up to 400 file names from your open folder (names only, never contents). The list goes to your AgentHive server and on to Google Gemini. Folders such as `node_modules` and `.git`, files ignored by `.gitignore`, and secret files such as `.env` are never listed."
+        },
+        "agenthive.context.shareActiveFile": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "When you start an Engineer chat, also send the text of the file you are editing (at most 12,000 characters). It goes to your AgentHive server and on to Google Gemini. Secret files such as `.env` and files ignored by `.gitignore` are never sent."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json",
+    "test": "TSX_TSCONFIG_PATH=tsconfig.test.json tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "vscode:prepublish": "npm run typecheck && npm run build",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "type": "module"
+}
