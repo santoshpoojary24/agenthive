@@ -26,7 +26,7 @@ declare global {
 const TOKEN_ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 
 export const sessionCookieName = (config: Config) => (config.cookieSecure ? '__Host-ah_session' : 'ah_session');
-export const oauthCookieName = (config: Config) => (config.cookieSecure ? '__Host-ah_oauth' : 'ah_oauth');
+export const oauthCookieName = (config: Config) => (config.cookieSecure ? '__Secure-ah_oauth' : 'ah_oauth');
 /** Holds the half-finished sign-in (password or Google done, second step still to do). Only sent to /api/auth. */
 export const twoFactorCookieName = (config: Config) => (config.cookieSecure ? '__Secure-ah_2fa' : 'ah_2fa');
 
