@@ -29,7 +29,8 @@ export default function Apps() {
 
   const agents = agentsQ.data?.agents ?? [];
   const catalog = q.data?.catalog ?? [];
-  const connections = q.data?.connections ?? [];
+  // Keep legacy connections for removed providers in storage, but don't offer unsupported apps in the UI.
+  const connections = (q.data?.connections ?? []).filter((c) => catalog.some((app) => app.key === c.provider));
 
   // Deep link from elsewhere (for example the Inbox status strip): open that app's panel, then clean the URL.
   useEffect(() => {

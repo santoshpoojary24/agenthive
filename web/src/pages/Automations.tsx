@@ -18,7 +18,7 @@ import { ArtFlow } from '../ui/art';
 const IDEA_TILES: { theme: string; title: string; text: string; icon: LucideIcon }[] = [
   { theme: 'trending', title: 'Trending', text: 'What most businesses set up first', icon: TrendingUp },
   { theme: 'video', title: 'YouTube Shorts & video', text: 'An idea, a video and an upload, every day', icon: Clapperboard },
-  { theme: 'daily', title: 'Daily publishing', text: 'A post on X, Bluesky and Discord each morning', icon: Send },
+  { theme: 'daily', title: 'Daily publishing', text: 'A post on Bluesky and Discord each morning', icon: Send },
   { theme: 'ai_models', title: 'Latest AI models', text: 'A weekly digest of what is new', icon: Cpu },
   { theme: 'ai_engineers', title: 'AI engineers', text: 'Digests and release notes from GitHub', icon: GitPullRequest },
   { theme: 'new', title: 'New this month', text: 'The newest ready-made ideas', icon: Lightbulb },

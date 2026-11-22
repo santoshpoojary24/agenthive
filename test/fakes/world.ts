@@ -57,13 +57,9 @@ export class FakeWorld {
   /** YouTube: what was uploaded, and what the fake channel looks like. */
   youtubeUploads: { meta: any; bytes: number; contentType: string }[] = [];
   youtubeFail: { status: number; reason: string; message: string } | null = null;
-  /** X (Twitter) and Bluesky and Discord: what was posted. */
-  xPosts: any[] = [];
-  xFailPost: { status: number; body: unknown } | null = null;
+  /** Bluesky and Discord: what was posted. */
   bskyPosts: any[] = [];
   bskyAccessTokenLife: 'fresh' | 'expired-once' = 'fresh';
-  /** X answers the next post with 401 (the access token ran out) so the renewal path can be tested. */
-  xExpireOnce = false;
   discordPosts: any[] = [];
   /** Twilio: the voice webhook currently set on the number, and the calls we asked it to place. */
   twilioVoiceUrl: string | null = null;
@@ -114,8 +110,6 @@ export class FakeWorld {
       razorpayApi: b('razorpay'),
       twilioApi: b('twilio'),
       youtubeApi: b('youtube'),
-      xAuth: `${b('xauth')}/authorize`,
-      xApi: b('x'),
       blueskyApi: b('bsky'),
       discordApi: b('discord'),
     };
@@ -136,8 +130,6 @@ export class FakeWorld {
     this.videoMode = 'ok';
     this.youtubeUploads = [];
     this.youtubeFail = null;
-    this.xPosts = [];
-    this.xFailPost = null;
     this.bskyPosts = [];
     this.discordPosts = [];
   }
@@ -388,30 +380,6 @@ export class FakeWorld {
           const u = this.youtubeUploads[Number(sess[1]) - 1];
           if (u) u.bytes = r.bytes;
           return out.json(200, { id: `yt_video_${sess[1]}`, kind: 'youtube#video', snippet: u?.meta?.snippet });
-        }
-        return;
-      }
-      case 'x': {
-        if (r.path === '/2/oauth2/token') {
-          const basicAuth = Buffer.from(String(r.headers.authorization ?? '').replace(/^Basic\s+/i, ''), 'base64').toString();
-          if (basicAuth !== 'x-client:x-secret') return out.json(401, { error: 'invalid_client' });
-          if (r.body?.grant_type === 'refresh_token') {
-            this.tokenRefreshes++;
-            return out.json(200, { access_token: `xtok_refreshed${this.tokenRefreshes}`, refresh_token: `xrefresh_${this.tokenRefreshes}`, expires_in: 7200 });
-          }
-          if (r.body?.code === 'bad-code') return out.json(400, { error: 'invalid_request', error_description: 'Value passed for the authorization code was invalid.' });
-          return out.json(200, { access_token: 'xtok_1', refresh_token: 'xrefresh_0', expires_in: 7200, scope: 'tweet.read tweet.write users.read offline.access' });
-        }
-        if (!/^Bearer xtok_/.test(String(r.headers.authorization ?? ''))) return out.json(401, { title: 'Unauthorized', status: 401, detail: 'Unauthorized' });
-        if (r.path === '/2/users/me') return out.json(200, { data: { id: '2244994945', name: 'Acme Tech', username: 'acme_tech' } });
-        if (r.path === '/2/tweets' && r.method === 'POST') {
-          if (this.xExpireOnce) {
-            this.xExpireOnce = false;
-            return out.json(401, { title: 'Unauthorized', status: 401, detail: 'Unauthorized' });
-          }
-          if (this.xFailPost) return out.json(this.xFailPost.status, this.xFailPost.body);
-          this.xPosts.push(r.body);
-          return out.json(201, { data: { id: `18000000000000${this.xPosts.length}`, text: r.body?.text } });
         }
         return;
       }

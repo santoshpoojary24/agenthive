@@ -9,13 +9,13 @@ export interface TemplateParams {
   requireApproval?: boolean;
   /** Extra connection (for templates that act on a second app) */
   targetConnectionId?: string;
-  /** Apps chosen for the gallery templates, by app key: { youtube: "<connection id>", x: "…" } */
+  /** Apps chosen for gallery templates, by app key: { youtube: "<id>", bluesky: "<id>" } */
   connections?: Record<string, string>;
   /** Answers to the questions a template asks (channel topic, repository, …) */
   inputs?: Record<string, string>;
 }
 
-export type NeedKey = 'channel' | 'gmail' | 'instagram' | 'agent' | 'youtube' | 'x' | 'discord' | 'bluesky' | 'github' | 'slack';
+export type NeedKey = 'channel' | 'gmail' | 'instagram' | 'agent' | 'youtube' | 'discord' | 'bluesky' | 'github' | 'slack';
 
 export interface TemplateInput {
   key: string;
