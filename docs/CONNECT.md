@@ -72,14 +72,14 @@ Instagram also only allows replies **within 24 hours of the customer's last mess
 Polling is enough for most businesses (new messages are picked up within seconds). If you want true instant delivery:
 
 1. Make AgentHive reachable on https. On a server, put it behind a reverse proxy (see the README). On a laptop, a tunnel such as `cloudflared tunnel --url http://localhost:3000` gives you a temporary https address; set `APP_URL` to it and restart.
-2. In the Meta dashboard under *Configure webhooks*, set the callback URL (shown in **Settings → Server**), the verify token (also there), and subscribe to `messages`, `messaging_postbacks` and `comments`.
-3. Paste the **Instagram app secret** into the connect form's *More options* or into **Settings → Server**. AgentHive uses it to verify that webhook calls really come from Meta, and ignores any that are not signed.
+2. In the Meta dashboard under *Configure webhooks*, set the callback URL (`https://your-domain/webhooks/instagram`), the verify token shown in **Settings → Server**, and subscribe to `messages`, `messaging_postbacks` and `comments`.
+3. Paste the **Instagram app secret** into the connect form's *More options*. AgentHive uses it to verify that webhook calls really come from Meta, and ignores any that are not signed.
 
 When webhooks are working, AgentHive skips polling automatically and says so in *Test the connection*.
 
 ### Optional: a one-click "Connect with Instagram" button
 
-Only needed if you want other people to authorise their own accounts through AgentHive. Enter the Instagram app ID and secret in **Settings → Server** and add the redirect URL shown there to *Business login settings → OAuth redirect URIs* in Meta's dashboard. The app ID is a number of about 16 digits. The boxes warn you if you paste an email or a password by mistake.
+Only needed if you want other people to authorise their own accounts through AgentHive. Set `META_APP_ID` and `META_APP_SECRET` in the server environment, then add `https://your-domain/api/oauth/callback/meta` to *Business login settings → OAuth redirect URIs* in Meta's dashboard. The app ID is a number of about 16 digits. You can skip this and paste an Instagram access token instead.
 
 ### Meta says "You can't make this change at the moment"
 
@@ -191,7 +191,7 @@ One-time setup by the person who runs the server:
 
 1. At console.cloud.google.com create a project, then **APIs & Services → OAuth consent screen** (External is fine; while it is in *Testing*, add your own address under *Test users*).
 2. **Credentials → Create credentials → OAuth client ID → Web application.** Add the redirect URL shown in **Settings → Server** under *Authorised redirect URIs*.
-3. Paste the client ID (ends in `.apps.googleusercontent.com`) and secret into **Settings → Server**.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server environment.
 4. Enable the APIs you want (Gmail, Sheets, Drive, Calendar) under *APIs & Services → Library*.
 
 After that, anyone in the workspace connects with **Connect with Google** and Google's own consent screen.

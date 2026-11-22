@@ -93,11 +93,11 @@ That is the whole setup. AgentHive checks for new messages every few seconds (fa
 
 ### B. Optional: instant delivery with a webhook
 
-Needs a public https address (`APP_URL`). In the Meta dashboard under *Configure webhooks*: callback URL `https://your-domain/webhooks/instagram`, the verify token from **Settings → Server**, and subscribe to `messages`, `messaging_postbacks`, `comments`. Paste the **Instagram app secret** into the connect form's *More options* or once in **Settings → Server** so AgentHive can verify that calls are really from Meta (unsigned calls are ignored). When webhooks work, polling steps aside by itself.
+Needs a public https address (`APP_URL`). In the Meta dashboard under *Configure webhooks*: callback URL `https://your-domain/webhooks/instagram`, the verify token from **Settings → Server**, and subscribe to `messages`, `messaging_postbacks`, `comments`. Paste the **Instagram app secret** into the connect form's *More options* so AgentHive can verify that calls are really from Meta (unsigned calls are ignored). When webhooks work, polling steps aside by itself.
 
 ### C. Optional: one-click Connect
 
-Enter the *Instagram* app ID (a number of about 16 digits) and app secret in **Settings → Server**, add the redirect URL shown there under *Business login settings → OAuth redirect URIs*, and the **Connect** button on the Apps page opens Instagram's own login and authorise screen. You can skip this entirely; it is only for letting other people authorise their own accounts. Serving accounts other than your own requires Meta's app review.
+Set `META_APP_ID` and `META_APP_SECRET` in the server environment, then register `https://your-domain/api/oauth/callback/meta` under *Business login settings → OAuth redirect URIs*. The **Connect** button on the Apps page opens Instagram's own login and authorise screen. This is optional; pasting an access token works without one-click setup. Serving accounts outside your Meta app's roles requires Meta's app review.
 
 ## Build with AI, from any page
 
