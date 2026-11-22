@@ -24,12 +24,12 @@ Requires Node 22.13 or newer.
 
 ```bash
 npm ci
-npm run dev          # API + data on http://localhost:3000 (run `npx vite` for the live-reload UI)
-# or, as in production:
+npm run dev          # API + data on http://localhost:3000
+# for the complete app (including Google sign-in callbacks), use:
 npm run build && npm start
 ```
 
-Open http://localhost:3000, create an account (the first account becomes the server administrator), and follow the welcome screen. In development a secret key is generated into `data/.app-secret`. Add your Gemini key in **Settings → AI** (or `GEMINI_API_KEY`). Both key formats work: the newer `AQ.…` keys and the older `AIza…` keys.
+Open http://localhost:3000, create an account (the first account becomes the server administrator), and follow the welcome screen. Use the same `localhost` hostname throughout Google sign-in; mixing `localhost` and `127.0.0.1` prevents the OAuth state cookie from being sent. In development a secret key is generated into `data/.app-secret`. Add your Gemini key in **Settings → AI** (or `GEMINI_API_KEY`). Both key formats work: the newer `AQ.…` keys and the older `AIza…` keys.
 
 ## Deploy
 
