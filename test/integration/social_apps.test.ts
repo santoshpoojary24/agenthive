@@ -187,7 +187,11 @@ describe('YouTube', () => {
     await h.svc.settings.set('google.client_secret', 'client-secret-456');
     const { url, id: connId } = await connectOAuth('youtube', 'google');
     id = connId;
-    assert.match(url.searchParams.get('scope')!, /youtube\.upload/);
+    const scopes = url.searchParams.get('scope')!.split(' ');
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/youtube.upload'));
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/youtube.readonly'));
+    assert.ok(!scopes.includes('https://www.googleapis.com/auth/drive.file'));
+    assert.equal(url.searchParams.get('include_granted_scopes'), 'false');
     assert.equal(h.svc.connections.list(admin.wid).find((c) => c.id === id)!.accountName, 'Acme Tech');
   });
 
