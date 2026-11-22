@@ -37,8 +37,10 @@ AgentHive workflows. Nothing here needs a password: you sign in once through you
 4. VS Code stores a narrow token in its **SecretStorage** (your operating system's keychain). It is never written to
    settings or to a file, and it works only for that one workspace.
 
-You can disconnect any time with **AgentHive: Sign Out**, or from the website (*Connected editors*). Tokens last 90
-days.
+Click the AgentHive status-bar item or run **AgentHive: Manage Account** to see your connected user, workspace, and
+server, open the workspace, switch workspaces or servers, adjust file-sharing preferences, or sign out. To switch
+workspaces, approve a new browser sign-in and choose the workspace there; your current connection stays active if you
+cancel. You can also disconnect from the website (*Connected editors*). Tokens last 90 days.
 
 ## What leaves your computer
 
@@ -62,7 +64,8 @@ later in the chat tab's checkboxes or in settings. Whatever you choose, these ar
 
 ## Commands
 
-*AgentHive: Sign In, Sign Out, Switch Server, Open Engineer Chat, New Engineer Chat, Open Website, Refresh.*
+*AgentHive: Sign In, Sign Out, Manage Account, Switch Workspace, Switch Server, Manage File-sharing Preferences,
+Open Engineer Chat, New Engineer Chat, Open Website, Refresh.*
 
 ## Building and installing from source
 

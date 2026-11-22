@@ -79,6 +79,9 @@ export const fake = {
   opened: [] as string[],
   commands: [] as { id: string; args: unknown[] }[],
   contexts: new Map<string, unknown>(),
+  registered: new Map<string, (...args: unknown[]) => unknown>(),
+  quickPickCalls: [] as { items: any[]; options: any }[],
+  quickPickHandler: undefined as ((items: any[], options: any) => any) | undefined,
   clipboard: '',
   terminals: [] as { name: string; sent: { text: string; addNewLine: boolean }[] }[],
   folders: [] as { uri: Uri; name: string }[],
@@ -93,6 +96,9 @@ export const fake = {
     this.opened = [];
     this.commands = [];
     this.contexts.clear();
+    this.registered.clear();
+    this.quickPickCalls = [];
+    this.quickPickHandler = undefined;
     this.clipboard = '';
     this.terminals = [];
     this.folders = [];
@@ -126,7 +132,10 @@ export const window = {
   showWarningMessage: ask('warn'),
   showErrorMessage: ask('error'),
   showInputBox: async () => fake.input,
-  showQuickPick: async (items: any[]) => items[0],
+  showQuickPick: async (items: any[], options: any) => {
+    fake.quickPickCalls.push({ items, options });
+    return fake.quickPickHandler ? fake.quickPickHandler(items, options) : items[0];
+  },
   showTextDocument: async (u: Uri) => void fake.opened.push(u.fsPath),
   withProgress: async (_o: unknown, task: (p: unknown, c: { onCancellationRequested(l: () => void): void }) => Promise<unknown>) => task({}, { onCancellationRequested: () => {} }),
   createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show() {}, dispose() {} }),
@@ -170,7 +179,10 @@ export const commands = {
     if (id === 'setContext') fake.contexts.set(String(args[0]), args[1]);
     else fake.commands.push({ id, args });
   },
-  registerCommand: (id: string, fn: (...a: unknown[]) => unknown) => ({ dispose() {}, id, fn }),
+  registerCommand: (id: string, fn: (...a: unknown[]) => unknown) => {
+    fake.registered.set(id, fn);
+    return { dispose() { fake.registered.delete(id); }, id, fn };
+  },
 };
 
 export const workspace = {

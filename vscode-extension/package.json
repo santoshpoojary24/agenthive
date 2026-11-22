@@ -29,6 +29,9 @@
     "onView:agenthive.runs",
     "onView:agenthive.team",
     "onCommand:agenthive.signIn",
+    "onCommand:agenthive.manageAccount",
+    "onCommand:agenthive.configureContext",
+    "onCommand:agenthive.switchWorkspace",
     "onCommand:agenthive.openChat",
     "onCommand:agenthive.newChat"
   ],
@@ -57,6 +60,22 @@
         "command": "agenthive.switchServer",
         "category": "AgentHive",
         "title": "Switch Server"
+      },
+      {
+        "command": "agenthive.switchWorkspace",
+        "category": "AgentHive",
+        "title": "Switch Workspace"
+      },
+      {
+        "command": "agenthive.manageAccount",
+        "category": "AgentHive",
+        "title": "Manage Account",
+        "icon": "$(account)"
+      },
+      {
+        "command": "agenthive.configureContext",
+        "category": "AgentHive",
+        "title": "Manage File-sharing Preferences"
       },
       {
         "command": "agenthive.openChat",

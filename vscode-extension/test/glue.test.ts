@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { createHarness, type Harness } from '../../test/helpers/harness.ts';
 import { Auth } from '../src/vscode/auth.ts';
 import { ChatPanel } from '../src/vscode/chatPanel.ts';
+import { activate } from '../src/vscode/extension.ts';
 import { ChatsTree, RunsTree, TeamTree, WorkflowsTree } from '../src/vscode/trees.ts';
 import { fake } from './fake-vscode.ts';
 
@@ -83,6 +84,52 @@ describe('signing in from VS Code', () => {
       assert.equal(auth.login, null);
       assert.equal(ctx.secretMap.has('agenthive.login'), false);
       assert.equal(fake.contexts.get('agenthive.signedIn'), false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('offers account controls and lets you change file sharing without opening settings', async () => {
+    const restore = approveInBrowser();
+    try {
+      fake.settings.set('serverUrl', h.baseUrl);
+      const ctx = makeCtx();
+      const auth = new Auth(ctx);
+      await auth.signIn();
+      await activate(ctx);
+
+      await fake.registered.get('agenthive.manageAccount')!();
+      const menu = fake.quickPickCalls.at(-1)!;
+      assert.match(menu.options.title, /glue-owner@example\.com|Glue Co/);
+      assert.ok(menu.items.some((item) => item.cmd === 'agenthive.switchWorkspace'));
+      assert.ok(menu.items.some((item) => item.cmd === 'agenthive.configureContext'));
+
+      fake.quickPickHandler = (items) => items.filter((item) => item.label === 'Share file names');
+      await fake.registered.get('agenthive.configureContext')!();
+      assert.equal(fake.settings.get('context.shareFileNames'), true);
+      assert.equal(fake.settings.get('context.shareActiveFile'), false);
+      assert.equal(fake.quickPickCalls.at(-1)!.options.canPickMany, true);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps the existing account connected if switching servers is cancelled', async () => {
+    const restore = approveInBrowser();
+    try {
+      fake.settings.set('serverUrl', h.baseUrl);
+      const ctx = makeCtx();
+      const auth = new Auth(ctx);
+      await auth.signIn();
+      const saved = ctx.secretMap.get('agenthive.login');
+      await activate(ctx);
+
+      fake.input = undefined;
+      await fake.registered.get('agenthive.switchServer')!();
+      assert.match(ctx.secretMap.get('agenthive.login')!, /ahp_/);
+      assert.equal(JSON.parse(saved!).workspaceId, auth.login?.workspaceId);
+      assert.equal(fake.contexts.get('agenthive.signedIn'), true);
+      assert.equal(fake.settings.get('serverUrl'), h.baseUrl);
     } finally {
       restore();
     }
@@ -231,7 +278,7 @@ describe('the chat tab', () => {
       assert.equal(fs.readFileSync(path.join(root, 'docs/notes.md'), 'utf8'), 'my own notes\n', 'unsaved work is not replaced');
       assert.match(fs.readFileSync(path.join(root, 'src/helper.ts'), 'utf8'), /export const x = 1/);
       assert.match(fake.messages.at(-1)!.text, /Nothing was run/);
-      assert.ok(fake.opened.some((o) => o.endsWith('src/helper.ts')), 'the first written file was opened');
+      assert.ok(fake.opened.some((o) => o.endsWith(path.join('src', 'helper.ts'))), 'the first written file was opened');
 
       // terminal: typed but never run; copy works
       await send({ type: 'terminal', command: 'npm test' });

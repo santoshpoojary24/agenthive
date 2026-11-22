@@ -25,11 +25,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   // The status bar shows who is connected; clicking it opens a small menu.
   const bar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  bar.command = 'agenthive.showMenu';
+  bar.command = 'agenthive.manageAccount';
   const paint = () => {
     const l = auth.login;
-    bar.text = l ? `$(hubot) AgentHive: ${l.workspaceName}` : '$(hubot) AgentHive: sign in';
-    bar.tooltip = l ? `Signed in as ${l.userName} on ${l.server}` : 'Sign in to AgentHive';
+    bar.text = l ? `$(hubot) ${l.workspaceName}` : '$(hubot) AgentHive: sign in';
+    bar.tooltip = l
+      ? `AgentHive · ${l.userName}\nWorkspace: ${l.workspaceName}\nServer: ${l.server}\nClick to manage your account`
+      : 'Sign in to AgentHive';
   };
   paint();
   bar.show();
@@ -41,9 +43,36 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   reg('agenthive.signIn', () => auth.signIn());
   reg('agenthive.signOut', () => auth.signOut());
   reg('agenthive.switchServer', async () => {
-    await vscode.workspace.getConfiguration('agenthive').update('serverUrl', '', vscode.ConfigurationTarget.Global);
-    await auth.signOut(false);
-    await auth.signIn();
+    const config = vscode.workspace.getConfiguration('agenthive');
+    const oldServer = config.get<string>('serverUrl') ?? '';
+    await config.update('serverUrl', '', vscode.ConfigurationTarget.Global);
+    if (!(await auth.signIn())) await config.update('serverUrl', oldServer, vscode.ConfigurationTarget.Global);
+  });
+  reg('agenthive.switchWorkspace', () => auth.signIn());
+  reg('agenthive.configureContext', async () => {
+    const config = vscode.workspace.getConfiguration('agenthive');
+    const options = [
+      {
+        label: 'Share file names',
+        description: 'Send up to 400 project file names with a new chat. Ignored and secret files are excluded.',
+        picked: config.get<boolean>('context.shareFileNames') === true,
+      },
+      {
+        label: 'Share the active file',
+        description: 'Send up to 12,000 characters from the open file with a new chat. Ignored and secret files are excluded.',
+        picked: config.get<boolean>('context.shareActiveFile') === true,
+      },
+    ];
+    const selected = await vscode.window.showQuickPick(options, {
+      title: 'AgentHive · What may the AI Engineer see?',
+      placeHolder: 'Selected information goes to your AgentHive server and Google Gemini',
+      canPickMany: true,
+      ignoreFocusOut: true,
+    });
+    if (!selected) return;
+    await config.update('context.shareFileNames', selected.some((item) => item.label === 'Share file names'), vscode.ConfigurationTarget.Global);
+    await config.update('context.shareActiveFile', selected.some((item) => item.label === 'Share the active file'), vscode.ConfigurationTarget.Global);
+    void vscode.window.showInformationMessage('AgentHive file-sharing preferences updated.');
   });
   reg('agenthive.openChat', () => ChatPanel.show(ctx, auth, { onChatsChanged: refreshChats }));
   reg('agenthive.newChat', () => ChatPanel.show(ctx, auth, { fresh: true, onChatsChanged: refreshChats }));
@@ -54,19 +83,26 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const id = node?.id?.startsWith('auto:') ? node.id.slice(5) : null;
     if (auth.login && id) void vscode.env.openExternal(vscode.Uri.parse(`${auth.login.server}/w/${auth.login.workspaceId}/automations/${encodeURIComponent(id)}`));
   });
-  reg('agenthive.showMenu', async () => {
+  const showMenu = async () => {
     const l = auth.login;
     const items = l
       ? [
           { label: '$(comment-discussion) Open Engineer Chat', cmd: 'agenthive.openChat' },
-          { label: '$(globe) Open AgentHive website', cmd: 'agenthive.openWebsite' },
+          { label: '$(globe) Open workspace in AgentHive', cmd: 'agenthive.openWebsite' },
+          { label: '$(organization) Switch workspace', description: 'Choose a different workspace in your browser', cmd: 'agenthive.switchWorkspace' },
+          { label: '$(shield) Manage file-sharing preferences', cmd: 'agenthive.configureContext' },
           { label: '$(server) Switch server', cmd: 'agenthive.switchServer' },
           { label: '$(sign-out) Sign out', cmd: 'agenthive.signOut' },
         ]
-      : [{ label: '$(sign-in) Sign in', cmd: 'agenthive.signIn' }];
+      : [
+          { label: '$(sign-in) Sign in', cmd: 'agenthive.signIn' },
+          { label: '$(settings-gear) Manage file-sharing preferences', cmd: 'agenthive.configureContext' },
+        ];
     const pick = await vscode.window.showQuickPick(items, { title: l ? `AgentHive · ${l.userName} · ${l.workspaceName}` : 'AgentHive' });
     if (pick) await vscode.commands.executeCommand(pick.cmd);
-  });
+  };
+  reg('agenthive.manageAccount', showMenu);
+  reg('agenthive.showMenu', showMenu);
 
   await auth.restore();
 }
