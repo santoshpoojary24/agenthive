@@ -16,6 +16,10 @@ const EnvSchema = z.object({
   /** Public base URL (used for OAuth redirects and webhook URLs). e.g. https://app.example.com */
   APP_URL: z.string().url().optional(),
   DATA_DIR: z.string().default('./data'),
+  SUPABASE_DB_URL: z.string().url().optional(),
+  SUPABASE_URL: z.string().url().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  SUPABASE_STORAGE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/).default('agenthive-media'),
   /** Master key used to encrypt stored credentials. Required (32+ chars) in production. */
   APP_SECRET: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -104,6 +108,10 @@ export type Config = {
   appUrl?: string;
   dataDir: string;
   dbPath: string;
+  supabaseDatabaseUrl?: string;
+  supabaseUrl?: string;
+  supabaseServiceRoleKey?: string;
+  supabaseStorageBucket: string;
   appSecret: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   sessionTtlDays: number;
@@ -139,6 +147,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     throw new Error(`Invalid environment configuration:\n${msg}`);
   }
   const e = parsed.data;
+  if (e.SUPABASE_DB_URL && (!e.SUPABASE_URL || !e.SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when SUPABASE_DB_URL is configured.');
+  }
+  if (!e.SUPABASE_DB_URL && (e.SUPABASE_URL || e.SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('SUPABASE_DB_URL is required to enable Supabase persistence.');
+  }
   const dataDir = path.resolve(overrides.dataDir ?? e.DATA_DIR);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   try {
@@ -173,6 +187,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     appUrl,
     dataDir,
     dbPath: path.join(dataDir, 'agenthive.db'),
+    supabaseDatabaseUrl: e.SUPABASE_DB_URL,
+    supabaseUrl: e.SUPABASE_URL?.replace(/\/+$/, ''),
+    supabaseServiceRoleKey: e.SUPABASE_SERVICE_ROLE_KEY,
+    supabaseStorageBucket: e.SUPABASE_STORAGE_BUCKET,
     appSecret,
     logLevel: e.LOG_LEVEL,
     sessionTtlDays: e.SESSION_TTL_DAYS,

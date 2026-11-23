@@ -245,14 +245,26 @@ export class KnowledgeService {
   private keywordSearch(workspaceId: string, query: string, limit: number): KnowledgeHit[] {
     const q = ftsQuery(query);
     if (!q) return [];
-    const rows = this.db.all<any>(
-      `SELECT f.chunk_id, f.doc_id, f.text, d.name, bm25(knowledge_fts) AS rank
-       FROM knowledge_fts f JOIN knowledge_docs d ON d.id = f.doc_id
-       WHERE knowledge_fts MATCH ? AND f.workspace_id = ? ORDER BY rank LIMIT ?`,
-      q,
-      workspaceId,
-      limit,
-    );
+    const rows = this.db.kind === 'postgres'
+      ? this.db.all<any>(
+          `SELECT f.chunk_id, f.doc_id, f.text, d.name,
+                  ts_rank(to_tsvector('simple', f.text), websearch_to_tsquery('simple', ?)) AS rank
+           FROM knowledge_fts f JOIN knowledge_docs d ON d.id = f.doc_id
+           WHERE to_tsvector('simple', f.text) @@ websearch_to_tsquery('simple', ?) AND f.workspace_id = ?
+           ORDER BY rank DESC LIMIT ?`,
+          q,
+          q,
+          workspaceId,
+          limit,
+        )
+      : this.db.all<any>(
+          `SELECT f.chunk_id, f.doc_id, f.text, d.name, bm25(knowledge_fts) AS rank
+           FROM knowledge_fts f JOIN knowledge_docs d ON d.id = f.doc_id
+           WHERE knowledge_fts MATCH ? AND f.workspace_id = ? ORDER BY rank LIMIT ?`,
+          q,
+          workspaceId,
+          limit,
+        );
     return rows.map((r) => ({ docId: r.doc_id, docName: r.name, chunkId: r.chunk_id, text: r.text, score: -r.rank }));
   }
 

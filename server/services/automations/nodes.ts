@@ -688,7 +688,7 @@ export const NODE_TYPES: NodeDef[] = [
         return { output: { simulated: true, note: 'Test run: no video was made and nothing was spent.', wouldMake: { prompt: prompt.slice(0, 300), aspect }, media: 'media:test-preview', url: '' } };
       }
       const v = await ctx.deps.video.generate(ctx.workspaceId, { prompt, aspect, resolution: c.resolution === '1080p' ? '1080p' : '720p' });
-      return { output: { media: `media:${v.mediaId}`, mediaId: v.mediaId, sizeKb: Math.round(v.size / 1024), url: `/api/w/${ctx.workspaceId}/media/${v.mediaId}`, remainingToday: ctx.deps.video.remainingToday(ctx.workspaceId) } };
+      return { output: { media: `media:${v.mediaId}`, mediaId: v.mediaId, sizeKb: Math.round(v.size / 1024), url: `/api/w/${ctx.workspaceId}/media/${v.mediaId}`, remainingToday: await ctx.deps.video.remainingToday(ctx.workspaceId) } };
     },
   },
   {

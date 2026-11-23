@@ -305,12 +305,12 @@ describe('making videos safely', () => {
   it('is capped per day, so an automation cannot run up a bill', async () => {
     const cfg = h.svc.config as { videoMaxPerDay: number };
     const old = cfg.videoMaxPerDay;
-    const used = old - h.svc.video.remainingToday(admin.wid);
+    const used = old - await h.svc.video.remainingToday(admin.wid);
     cfg.videoMaxPerDay = used + 1;
     try {
-      assert.equal(h.svc.video.remainingToday(admin.wid), 1);
+      assert.equal(await h.svc.video.remainingToday(admin.wid), 1);
       await h.svc.video.generate(admin.wid, { prompt: 'one more', aspect: '16:9', resolution: '1080p' });
-      assert.equal(h.svc.video.remainingToday(admin.wid), 0);
+      assert.equal(await h.svc.video.remainingToday(admin.wid), 0);
       await assert.rejects(() => h.svc.video.generate(admin.wid, { prompt: 'and another', aspect: '9:16', resolution: '720p' }), /limit of \d+ AI videos/);
       const allowance = (await admin.client.get(w('/media/video/allowance'))).body;
       assert.equal(allowance.remainingToday, 0);
@@ -322,14 +322,14 @@ describe('making videos safely', () => {
 
   it('keeps each company’s files private, serves only videos, and deletes them when their time is up', async () => {
     const v = await h.svc.video.generate(admin.wid, { prompt: 'a short test clip', aspect: '9:16', resolution: '720p' });
-    assert.ok(h.svc.media.get(admin.wid, v.mediaId));
-    assert.equal(h.svc.media.get(other.wid, v.mediaId), null, 'another workspace cannot read it');
+    assert.ok(await h.svc.media.get(admin.wid, v.mediaId));
+    assert.equal(await h.svc.media.get(other.wid, v.mediaId), null, 'another workspace cannot read it');
     assert.equal((await other.client.raw('GET', `/api/w/${other.wid}/media/${v.mediaId}`)).status, 404);
     assert.equal((await h.client().raw('GET', `/api/w/${admin.wid}/media/${v.mediaId}`)).status, 401);
     assert.equal((await admin.client.raw('GET', `/api/w/${admin.wid}/media/..%2F..%2Fetc%2Fpasswd`)).status, 404);
     h.svc.db.run('UPDATE media_files SET expires_at = ? WHERE id = ?', '2020-01-01T00:00:00.000Z', v.mediaId);
-    assert.equal(h.svc.media.get(admin.wid, v.mediaId), null, 'expired files are not served even before the clean-up runs');
-    assert.ok(h.svc.media.purgeExpired() >= 1);
+    assert.equal(await h.svc.media.get(admin.wid, v.mediaId), null, 'expired files are not served even before the clean-up runs');
+    assert.ok(await h.svc.media.purgeExpired() >= 1);
     assert.equal(h.svc.db.get('SELECT 1 AS x FROM media_files WHERE id = ?', v.mediaId), undefined);
   });
 

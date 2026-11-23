@@ -61,13 +61,14 @@ Run it under systemd or similar so it restarts. `GET /healthz` is liveness, `GET
 
 ### Things to know about running it
 
-- **One instance.** Data lives in a single SQLite file (`DATA_DIR`, default `./data`, `/data` in Docker). Do not run two copies against the same file. A single small server comfortably handles a small business; it is not built for horizontal scaling.
+- **Database storage.** By default, data lives in a single SQLite file (`DATA_DIR`, default `./data`, `/data` in Docker). For a hosted Render deployment, set `SUPABASE_DB_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to use Supabase Postgres and private Supabase Storage instead. See [`docs/SUPABASE.md`](docs/SUPABASE.md) for setup and importing existing SQLite data. The desktop app and local development continue to use SQLite unless configured otherwise.
+- **One instance.** Run one AgentHive server instance: its job queue and scheduler run inside the server process. A single small server comfortably handles a small business; it is not built for horizontal scaling.
 - **Back up** `agenthive.db` *and* `APP_SECRET`. Stored app logins are encrypted with `APP_SECRET` and are unreadable without it.
   ```bash
   npm run backup                       # development
   docker compose exec agenthive node dist/server/backup.js   # production: consistent snapshot into /data/backups
   ```
-  To restore: stop the server, replace `agenthive.db` with the snapshot (delete the `-wal` and `-shm` files next to it), start again.
+  Those commands apply to SQLite deployments. For Supabase, use its database backup/export facilities and keep `APP_SECRET` backed up too.
 - **Close sign-up** with `ALLOW_SIGNUP=false` once your team has accounts. Invite people from **Settings → People**.
 - **Someone locked out?** There is no email-based reset (AgentHive has no mail service). From the server: `npm run account -- reset-2fa them@example.com` (lost phone and recovery codes) or `npm run account -- reset-password them@example.com` (prints a temporary password). In Docker: `docker compose exec agenthive node dist/server/account.js reset-2fa them@example.com`.
 - **After setup, open Settings → Server → Server safety check.** It lists anything unsafe about this installation, in plain words, with the fix.
@@ -160,7 +161,7 @@ Schedule · /hooks/<token> · manual · another automation ───────
                            reply · escalate to a human · approval · app action · audit log
 ```
 
-- `server/` Express API, SQLite (WAL, FTS5), job queue and scheduler in the same process. `server/connectors/` one file per app (token check, polling, connection checklist). `server/services/automations/` the engine and templates. `server/services/assistant/` the Assistant (prompt, tools, validation).
+- `server/` Express API, SQLite (WAL, FTS5) or Supabase Postgres with Supabase Storage, job queue and scheduler in the same process. `server/connectors/` one file per app (token check, polling, connection checklist). `server/services/automations/` the engine and templates. `server/services/assistant/` the Assistant (prompt, tools, validation).
 - `web/` React single-page app, built into `dist/web` and served by the same process.
 - `shared/` types used on both sides. `test/` unit and integration tests. `e2e/` real-browser run.
 
@@ -194,4 +195,4 @@ The e2e run (72 steps) signs up, reads the Instagram connect guide, connects Ins
 - **Outbound calls** need the recipient's consent, and phone rules differ by country (India's DND, the US TCPA). WhatsApp and Instagram only allow free-form business messages within 24 hours of the customer's last message, so follow-ups, reminders and WhatsApp call summaries can fail to deliver outside that window.
 - **Approve from your phone** uses one-time links sent to your own Telegram and needs a public https `APP_URL`.
 - **Starter packs** contain blanks you must fill in, never switch booking on by themselves, and cannot confirm things they have no calendar for (such as restaurant tables). **Agency mode** only re-skins the name and colour.
-- Single-node SQLite, as described above.
+- One server instance is supported; its queue and scheduler run in-process. SQLite is the local default, and hosted Supabase setup is described above.

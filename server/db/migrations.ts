@@ -826,7 +826,7 @@ CREATE TABLE booking_share (
     name: 'media_files',
     sql: `
 -- Files made inside AgentHive (an AI-generated video, say), kept for a few days so a later step can publish them.
--- The bytes live on disk under the data folder; the row says whose they are and when they can be deleted.
+-- The bytes live on SQLite's disk or Supabase Storage; the row says whose they are and when they can be deleted.
 CREATE TABLE media_files (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,

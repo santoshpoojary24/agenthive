@@ -736,8 +736,9 @@ export class EngineerService {
   }
 
   private insertEvent(sessionId: string, turn: number, e: Ev): number {
-    const r = this.db.run('INSERT INTO engineer_events (session_id, turn, agent, kind, text, data_json, created_at) VALUES (?,?,?,?,?,?,?)', sessionId, turn, e.agent, e.kind, clip(e.text, 6000), e.data === undefined ? null : toJson(e.data), nowIso());
-    return Number(r.lastInsertRowid);
+    const row = this.db.get<{ id: number }>('INSERT INTO engineer_events (session_id, turn, agent, kind, text, data_json, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id', sessionId, turn, e.agent, e.kind, clip(e.text, 6000), e.data === undefined ? null : toJson(e.data), nowIso());
+    if (!row) throw new Error('Could not save the AI Engineer event.');
+    return row.id;
   }
 
   private enqueue(id: string, seq: number, workspaceId: string): void {

@@ -6,6 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from '../lib/sqlite.ts';
 
+if (process.env.SUPABASE_DB_URL) {
+  console.error('This command backs up SQLite only. Use Supabase database backups or export for a Supabase deployment.');
+  process.exit(1);
+}
 const dataDir = path.resolve(process.env.DATA_DIR || './data');
 const source = path.join(dataDir, 'agenthive.db');
 if (!fs.existsSync(source)) {

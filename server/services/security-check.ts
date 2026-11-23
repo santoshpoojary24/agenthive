@@ -61,7 +61,7 @@ export function runSecurityChecks(config: Config, db: Db, opts: { metaSecretSet?
       : { id: 'ssrf', level: 'ok', title: 'Automations cannot reach your private network', detail: 'The HTTP step and URL import refuse internal addresses, so a workflow cannot be used to probe your network.' },
   );
 
-  if (process.platform !== 'win32' && config.dbPath !== ':memory:') {
+  if (!config.supabaseDatabaseUrl && process.platform !== 'win32' && config.dbPath !== ':memory:') {
     try {
       const dir = fs.statSync(config.dataDir).mode & 0o077;
       const file = fs.statSync(config.dbPath).mode & 0o077;

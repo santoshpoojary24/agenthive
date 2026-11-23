@@ -107,7 +107,7 @@ export interface ContainerOptions {
 /** Composition root: builds every service once and wires the cross-service listeners. */
 export function createServices(config: Config, opts: ContainerOptions = {}): Services {
   const log = opts.log ?? createLogger({ level: config.logLevel });
-  const db = openDb(config.dbPath);
+  const db = openDb(config.dbPath, config.supabaseDatabaseUrl);
   const box = new SecretBox(config.appSecret);
   const fetcher: Fetcher = opts.fetcher ?? fetch;
 

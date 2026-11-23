@@ -13,7 +13,7 @@ export function mediaRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddl
     '/media/:id',
     viewer,
     h(async (req, res) => {
-      const f = svc.media.get(req.ws!.id, String(req.params.id));
+      const f = await svc.media.get(req.ws!.id, String(req.params.id));
       if (!f || !/^video\/(mp4|webm)$/.test(f.mime)) throw notFound('That file');
       res.set({ 'content-type': f.mime, 'content-length': String(f.bytes.length), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'inline; filename="video.mp4"' });
       res.end(f.bytes);
@@ -21,7 +21,7 @@ export function mediaRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddl
   );
 
   /** How many AI videos this workspace may still make today. */
-  r.get('/media/video/allowance', viewer, (req, res) => res.json({ remainingToday: svc.video.remainingToday(req.ws!.id), perDay: svc.config.videoMaxPerDay, model: svc.config.gemini.videoModel }));
+  r.get('/media/video/allowance', viewer, h(async (req, res) => res.json({ remainingToday: await svc.video.remainingToday(req.ws!.id), perDay: svc.config.videoMaxPerDay, model: svc.config.gemini.videoModel })));
 
   return r;
 }
