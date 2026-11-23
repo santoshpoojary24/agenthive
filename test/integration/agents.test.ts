@@ -206,6 +206,9 @@ describe('cost control', () => {
     assert.equal(h.llm.calls.length, callsAfterFirst, 'no model call is made over budget');
     const usage = (await b.client.get(b.w('/usage'))).body;
     assert.ok(usage.spentUsd > 0);
+    const overview = await b.client.get(b.w('/overview'));
+    assert.equal(overview.status, 200);
+    assert.ok(overview.body.usage.byAgent.some((row: any) => row.agentId === a.id && row.name === 'Pat'));
     const notes = (await b.client.get(b.w('/notifications'))).body.notifications;
     assert.ok(notes.some((n: any) => /budget/i.test(n.title)));
     // raising the budget restores service

@@ -19,6 +19,7 @@ export function postgresQuery(sql: string): string {
   const ignoreConflict = /^\s*INSERT\s+OR\s+IGNORE\s+INTO\b/i.test(query);
   if (ignoreConflict) query = query.replace(/^\s*INSERT\s+OR\s+IGNORE\s+INTO\b/i, 'INSERT INTO').replace(/;\s*$/, '') + ' ON CONFLICT DO NOTHING';
   query = query
+    .replace(/\b([a-zA-Z0-9_]+\.)?rowid\b/gi, '$1id')
     .replace("COALESCE(json_extract(context_json, '$.hidden'), 0) = 0", "COALESCE((context_json::jsonb ->> 'hidden') IN ('true','1'), false) = false")
     .replace("p.name NOT GLOB '+[0-9]*'", () => "p.name !~ '^\\+[0-9].*$'")
     .replace("p.name NOT GLOB '[0-9][0-9][0-9][0-9][0-9]*'", () => "p.name !~ '^[0-9]{5}.*$'")

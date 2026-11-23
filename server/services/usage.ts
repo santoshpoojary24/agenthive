@@ -140,7 +140,7 @@ export class UsageService {
     const byAgentRows = this.db.all<{ agent_id: string | null; name: string | null; cost: number; tin: number; tout: number }>(
       `SELECT u.agent_id, a.name, SUM(u.cost_usd) AS cost, SUM(u.tokens_in) AS tin, SUM(u.tokens_out) AS tout
        FROM usage_ledger u LEFT JOIN agents a ON a.id = u.agent_id
-       WHERE u.workspace_id = ? AND u.created_at >= ? GROUP BY u.agent_id ORDER BY cost DESC`,
+       WHERE u.workspace_id = ? AND u.created_at >= ? GROUP BY u.agent_id, a.name ORDER BY cost DESC`,
       workspaceId,
       monthStart(),
     );
