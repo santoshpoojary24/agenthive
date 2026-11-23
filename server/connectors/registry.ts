@@ -11,13 +11,12 @@ import { slack } from './slack.ts';
 import { telegram } from './telegram.ts';
 import { twilio } from './twilio.ts';
 import { voiceline } from './voiceline.ts';
-import { x } from './x.ts';
 import { youtube } from './youtube.ts';
 import type { ConnectorDef } from './types.ts';
 import { whatsapp } from './whatsapp.ts';
 import { googleOAuth } from './google.ts';
 
-export const CONNECTORS: ConnectorDef[] = [instagram, whatsapp, telegram, twilio, voiceline, gmail, sheets, drive, calendar, slack, github, notion, shopify, razorpay, youtube, x, discord, bluesky];
+export const CONNECTORS: ConnectorDef[] = [instagram, whatsapp, telegram, twilio, voiceline, gmail, sheets, drive, calendar, slack, github, notion, shopify, razorpay, youtube, discord, bluesky];
 
 const byKey = new Map(CONNECTORS.map((c) => [c.key, c]));
 export const getConnector = (key: string): ConnectorDef | undefined => byKey.get(key);
@@ -55,15 +54,6 @@ export const OAUTH_FAMILIES: Record<string, { label: string; consoleUrl: string;
     label: 'GitHub',
     consoleUrl: 'https://github.com/settings/developers',
     steps: ['GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.', 'Set the Authorization callback URL to the redirect URI shown below.', 'Paste the Client ID and a generated Client secret here.'],
-  },
-  x: {
-    label: 'X (Twitter)',
-    consoleUrl: 'https://developer.x.com/en/portal/dashboard',
-    steps: [
-      'Create a project and an app in the X developer portal (you will need to add credits: X charges a small fee for each post).',
-      'In the app’s “User authentication settings” choose OAuth 2.0, type “Web App” (confidential client) and permission “Read and write”.',
-      'Add the redirect URI shown below as the Callback URI, then copy the Client ID and Client Secret here.',
-    ],
   },
   notion: {
     label: 'Notion',

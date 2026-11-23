@@ -8,9 +8,9 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "tsx watch --clear-screen=false server/index.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx --watch server/index.ts",
     "build": "vite build && esbuild server/index.ts server/db/postgres-worker.ts server/cli/backup.ts server/cli/account.ts server/cli/migrate-supabase.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outdir=dist/server --entry-names=[name]",
-    "start": "node dist/server/index.js",
+    "start": "node --env-file-if-exists=.env dist/server/index.js",
     "start:tsx": "tsx server/index.ts",
     "migrate:supabase": "tsx server/cli/migrate-supabase.ts",
     "migrate:supabase:prod": "node dist/server/migrate-supabase.js",

@@ -51,6 +51,21 @@ describe('one-click sign-in (OAuth)', () => {
     assert.ok([...admin.client.jar.keys()].some((k) => /ah_oauth/.test(k)), 'flow is bound to this browser by a cookie');
   });
 
+  it('uses a secure cookie prefix compatible with the OAuth callback path', async () => {
+    h.svc.config.cookieSecure = true;
+    try {
+      const r = await admin.client.raw('POST', admin.w('/apps/gmail/oauth'), {});
+      assert.equal(r.status, 200);
+      const cookie = r.headers.getSetCookie().find((value) => value.includes('ah_oauth='));
+      assert.ok(cookie);
+      assert.match(cookie, /^__Secure-ah_oauth=/);
+      assert.match(cookie, /Path=\/api\/oauth/);
+      assert.match(cookie, /; Secure(?:;|$)/);
+    } finally {
+      h.svc.config.cookieSecure = false;
+    }
+  });
+
   it('refuses a callback from a different browser (state cookie missing) and consumes the state', async () => {
     const other = h.client();
     const r = await other.raw('GET', `/api/oauth/callback/google?code=good&state=${state}`);

@@ -65,8 +65,6 @@ const EnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   NOTION_CLIENT_ID: z.string().optional(),
   NOTION_CLIENT_SECRET: z.string().optional(),
-  X_CLIENT_ID: z.string().optional(),
-  X_CLIENT_SECRET: z.string().optional(),
 });
 
 /** Upstream API base URLs. Overridable so tests (and proxies) can redirect traffic. */
@@ -94,8 +92,6 @@ export const DEFAULT_ENDPOINTS = {
   razorpayApi: 'https://api.razorpay.com',
   twilioApi: 'https://api.twilio.com',
   youtubeApi: 'https://www.googleapis.com',
-  xAuth: 'https://x.com/i/oauth2/authorize',
-  xApi: 'https://api.x.com',
   blueskyApi: 'https://bsky.social',
   discordApi: 'https://discord.com',
 } as const;
@@ -225,8 +221,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       'github.client_secret': e.GITHUB_CLIENT_SECRET,
       'notion.client_id': e.NOTION_CLIENT_ID,
       'notion.client_secret': e.NOTION_CLIENT_SECRET,
-      'x.client_id': e.X_CLIENT_ID,
-      'x.client_secret': e.X_CLIENT_SECRET,
     },
     endpoints: { ...DEFAULT_ENDPOINTS },
   };

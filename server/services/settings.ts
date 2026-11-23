@@ -15,8 +15,6 @@ export const PLATFORM_KEYS = [
   'github.client_secret',
   'notion.client_id',
   'notion.client_secret',
-  'x.client_id',
-  'x.client_secret',
 ] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];
 

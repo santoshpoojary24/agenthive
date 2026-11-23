@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* Added an account menu from the status bar for workspace/server switching and file-sharing preferences.
+* A cancelled server switch now keeps the existing account connected.
+
 ## 0.1.0
 
 First version.

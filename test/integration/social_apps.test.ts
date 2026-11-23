@@ -25,17 +25,17 @@ const connectOAuth = async (provider: string, family: string) => {
 };
 
 describe('the new apps are listed', () => {
-  it('YouTube, X, Discord and Bluesky show up under “Social & video”, with honest connect options', async () => {
+  it('YouTube, Discord and Bluesky show up under “Social & video”, with honest connect options', async () => {
     const catalog = (await admin.client.get(admin.w('/apps'))).body.catalog as any[];
-    for (const key of ['youtube', 'x', 'discord', 'bluesky']) {
+    for (const key of ['youtube', 'discord', 'bluesky']) {
       const c = catalog.find((a) => a.key === key);
       assert.ok(c, `${key} is in the catalog`);
       assert.equal(c.category, 'Social & video');
     }
+    assert.equal(catalog.some((a) => a.key === 'x'), false, 'X is no longer available as an app');
     assert.equal(catalog.find((a) => a.key === 'discord').connect.token.fields.length, 1);
     assert.equal(catalog.find((a) => a.key === 'bluesky').connect.token.fields.length, 2);
-    assert.equal(catalog.find((a) => a.key === 'x').connect.oauth.ready, false, 'X one-click needs the platform keys first');
-    assert.equal((await admin.client.post(admin.w('/apps/x/oauth'), {})).status, 409);
+    assert.equal((await admin.client.post(admin.w('/apps/x/oauth'), {})).status, 400);
   });
 });
 
@@ -131,55 +131,6 @@ describe('Bluesky', () => {
   });
 });
 
-describe('X (Twitter)', () => {
-  let id = '';
-  it('connects with one click once the platform has X keys, using PKCE and asking only to read and write posts', async () => {
-    await h.svc.settings.set('x.client_id', 'x-client');
-    await h.svc.settings.set('x.client_secret', 'x-secret');
-    const { url, id: connId } = await connectOAuth('x', 'x');
-    id = connId;
-    assert.equal(url.origin + url.pathname, `${h.world.base('xauth')}/authorize`);
-    assert.equal(url.searchParams.get('client_id'), 'x-client');
-    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
-    assert.equal(url.searchParams.get('scope'), 'tweet.read tweet.write users.read offline.access');
-    assert.equal(h.svc.connections.list(admin.wid).find((c) => c.id === id)!.accountName, '@acme_tech');
-    const tokenCall = h.world.to('x', '/2/oauth2/token')[0]!;
-    assert.match(String(tokenCall.body.code_verifier), /.{43,}/, 'the PKCE verifier was sent');
-  });
-
-  it('publishes a post and a reply, and returns the address of the post', async () => {
-    const out: any = await run(id, 'post', { text: 'Hello from AgentHive' });
-    assert.equal(out.posted, true);
-    assert.equal(out.url, `https://x.com/acme_tech/status/${out.post_id}`);
-    assert.deepEqual(h.world.xPosts.at(-1), { text: 'Hello from AgentHive' });
-    await run(id, 'post', { text: 'A reply', reply_to_post_id: '1800000000000099' });
-    assert.deepEqual(h.world.xPosts.at(-1).reply, { in_reply_to_tweet_id: '1800000000000099' });
-    await assert.rejects(() => run(id, 'post', { text: 'x', reply_to_post_id: 'not-a-number' }), /number/i);
-  });
-
-  it('renews an expired access token with the refresh token, and saves the new refresh token', async () => {
-    h.world.xExpireOnce = true;
-    const refreshes = h.world.tokenRefreshes;
-    const out: any = await run(id, 'post', { text: 'After renewal' });
-    assert.equal(out.posted, true);
-    assert.equal(h.world.tokenRefreshes, refreshes + 1);
-    const refreshCall = h.world.to('x', '/2/oauth2/token').at(-1)!;
-    assert.equal(refreshCall.body.grant_type, 'refresh_token');
-    assert.equal(refreshCall.body.refresh_token, 'xrefresh_0');
-    h.world.xExpireOnce = true;
-    await run(id, 'post', { text: 'Again' });
-    assert.equal(h.world.to('x', '/2/oauth2/token').at(-1)!.body.refresh_token, `xrefresh_${refreshes + 1}`, 'the rotated refresh token was kept');
-  });
-
-  it('explains the two mistakes people actually hit: no credits and a duplicate post', async () => {
-    h.world.xFailPost = { status: 402, body: { title: 'CreditsDepleted', detail: 'Your enrolled account does not have any credits' } };
-    await assert.rejects(() => run(id, 'post', { text: 'x' }), /no credits left/i);
-    h.world.xFailPost = { status: 403, body: { title: 'Forbidden', detail: 'You are not allowed to create a Tweet with duplicate content.' } };
-    await assert.rejects(() => run(id, 'post', { text: 'x' }), /same as a recent one/i);
-    h.world.xFailPost = null;
-  });
-});
-
 describe('YouTube', () => {
   let id = '';
   it('connects with Google, naming the connection after the channel', async () => {
@@ -187,7 +138,11 @@ describe('YouTube', () => {
     await h.svc.settings.set('google.client_secret', 'client-secret-456');
     const { url, id: connId } = await connectOAuth('youtube', 'google');
     id = connId;
-    assert.match(url.searchParams.get('scope')!, /youtube\.upload/);
+    const scopes = url.searchParams.get('scope')!.split(' ');
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/youtube.upload'));
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/youtube.readonly'));
+    assert.ok(!scopes.includes('https://www.googleapis.com/auth/drive.file'));
+    assert.equal(url.searchParams.get('include_granted_scopes'), 'false');
     assert.equal(h.svc.connections.list(admin.wid).find((c) => c.id === id)!.accountName, 'Acme Tech');
   });
 

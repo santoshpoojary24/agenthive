@@ -20,7 +20,7 @@ export function googleOAuth(scopes: string[]): OAuthDef {
       u.searchParams.set('state', state);
       u.searchParams.set('access_type', 'offline');
       u.searchParams.set('prompt', 'consent');
-      u.searchParams.set('include_granted_scopes', 'true');
+      u.searchParams.set('include_granted_scopes', 'false');
       if (challenge) {
         u.searchParams.set('code_challenge', challenge);
         u.searchParams.set('code_challenge_method', 'S256');

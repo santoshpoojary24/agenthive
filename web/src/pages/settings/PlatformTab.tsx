@@ -1,24 +1,15 @@
-import { useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink } from 'lucide-react';
-import { useAction } from '../../lib/query';
+import { CheckCircle2, CircleAlert } from 'lucide-react';
 import { api } from '../../lib/api';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { dateTime, timeAgo } from '../../lib/format';
 import { Button, CopyButton, ErrorState, Field, Input, Loading, Notice, Pill } from '../../ui/kit';
 import { Card } from './shared';
 
-interface KeyInfo {
-  configured: boolean;
-  source: 'env' | 'admin' | 'unset';
-  preview?: string;
-}
 interface Health {
   lastOkAt: string | null;
   lastError: { at: string; detail: string | null } | null;
 }
 interface Platform {
-  settings: Record<string, KeyInfo>;
-  oauthSetup: { family: string; label: string; consoleUrl: string; steps: string[]; redirectUri: string }[];
   webhooks: { publicUrl: string; https: boolean; metaVerifyToken: string; metaAppSecretConfigured: boolean; instagramCallbackUrl: string; whatsappCallbackUrl: string; instagram: Health; whatsapp: Health; telegram: Health };
   recentWebhookEvents: { provider: string; kind: string; ok: boolean; detail: string | null; at: string }[];
   queue: { status: string; c: number }[];
@@ -26,118 +17,6 @@ interface Platform {
   serverAiKey: boolean;
   publicUrlConfigured: boolean;
   env: string;
-}
-
-const KEYS: Record<string, { id: string; secret: string; idLabel: string; secretLabel: string }> = {
-  google: { id: 'google.client_id', secret: 'google.client_secret', idLabel: 'Client ID', secretLabel: 'Client secret' },
-  meta: { id: 'meta.app_id', secret: 'meta.app_secret', idLabel: 'Instagram app ID', secretLabel: 'Instagram app secret' },
-  slack: { id: 'slack.client_id', secret: 'slack.client_secret', idLabel: 'Client ID', secretLabel: 'Client secret' },
-  github: { id: 'github.client_id', secret: 'github.client_secret', idLabel: 'Client ID', secretLabel: 'Client secret' },
-  notion: { id: 'notion.client_id', secret: 'notion.client_secret', idLabel: 'Client ID', secretLabel: 'Client secret' },
-};
-
-/** The usual copy-and-paste mistakes, caught while typing. The server checks again on save. */
-function localProblem(key: string, raw: string): string | null {
-  const v = raw.trim();
-  if (!v) return null;
-  if (/\s/.test(v)) return 'This has a space or line break in it. Copy it again without extra characters.';
-  if (v.includes('@')) return 'That looks like an email address. This box needs the ID or secret from the provider’s developer page, not an email or password.';
-  if (key === 'meta.app_id' && !/^\d{8,20}$/.test(v)) return 'The Instagram app ID is a number of about 16 digits, for example 1234567890123456.';
-  if (key === 'meta.app_secret' && !/^[0-9a-f]{24,64}$/i.test(v)) return 'The app secret is a code of 32 letters and numbers. Use the Show button next to it in Meta for Developers.';
-  if (key === 'google.client_id' && !/\.apps\.googleusercontent\.com$/.test(v)) return 'A Google client ID ends with .apps.googleusercontent.com.';
-  return null;
-}
-
-const KEY_HELP: Record<string, string> = {
-  'meta.app_id': 'A number, about 16 digits. Meta for Developers → your app → Instagram → API setup with Instagram login.',
-  'meta.app_secret': '32 letters and numbers. Next to the app ID, press Show.',
-};
-
-function KeyField({ k, label, info, value, onChange }: { k: string; label: string; info?: KeyInfo; value: string; onChange: (v: string) => void }) {
-  const env = info?.source === 'env';
-  const problem = localProblem(k, value);
-  return (
-    <Field label={label} error={problem} hint={env ? 'Set by the server environment. Change it there.' : info?.configured ? 'Saved. Type to replace it.' : KEY_HELP[k]}>
-      <Input
-        name={k}
-        type={k.endsWith('id') ? 'text' : 'password'}
-        autoComplete="off"
-        spellCheck={false}
-        disabled={env}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={info?.configured ? (info.preview ?? '••••••••') : ''}
-        aria-invalid={problem ? true : undefined}
-      />
-    </Field>
-  );
-}
-
-function FamilyCard({ fam, p, onSave, saving }: { fam: Platform['oauthSetup'][number]; p: Platform; onSave: (values: Record<string, string | null>) => void; saving: boolean }) {
-  const keys = KEYS[fam.family];
-  const [open, setOpen] = useState(false);
-  const [vals, setVals] = useState<Record<string, string>>({});
-  if (!keys) return null;
-  const idInfo = p.settings[keys.id];
-  const secretInfo = p.settings[keys.secret];
-  const ready = !!idInfo?.configured && !!secretInfo?.configured;
-  const dirty = Object.values(vals).some((v) => v.trim());
-  const invalid = Object.entries(vals).some(([k, v]) => localProblem(k, v));
-  return (
-    <li className="rounded-lg border border-line">
-      <button className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {ready ? <CheckCircle2 size={18} className="text-ok" /> : <CircleAlert size={18} className="text-faint" />}
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium">{fam.label}</span>
-          <span className="block text-[13px] text-muted">{ready ? 'One-click sign-in is on' : 'Not set up. People paste a token instead.'}</span>
-        </span>
-        <Pill tone={ready ? 'ok' : 'neutral'}>{ready ? 'Ready' : 'Off'}</Pill>
-        {open ? <ChevronDown size={16} className="text-faint" /> : <ChevronRight size={16} className="text-faint" />}
-      </button>
-      {open && (
-        <div className="space-y-4 border-t border-line px-4 py-4">
-          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
-            {fam.steps.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ol>
-          <a className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline" href={fam.consoleUrl} target="_blank" rel="noreferrer">
-            Open the {fam.label} developer console <ExternalLink size={13} />
-          </a>
-          <Field label="Redirect URI" hint="Paste this exactly into the provider’s settings.">
-            <div className="flex gap-1.5">
-              <Input readOnly value={fam.redirectUri} className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
-              <CopyButton text={fam.redirectUri} size="md" />
-            </div>
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <KeyField k={keys.id} label={keys.idLabel} info={idInfo} value={vals[keys.id] ?? ''} onChange={(v) => setVals((s) => ({ ...s, [keys.id]: v }))} />
-            <KeyField k={keys.secret} label={keys.secretLabel} info={secretInfo} value={vals[keys.secret] ?? ''} onChange={(v) => setVals((s) => ({ ...s, [keys.secret]: v }))} />
-          </div>
-          <div className="flex flex-wrap justify-end gap-2">
-            {ready && idInfo?.source !== 'env' && (
-              <Button variant="ghost" className="mr-auto text-danger hover:text-danger" onClick={() => onSave({ [keys.id]: null, [keys.secret]: null })}>
-                Remove credentials
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              loading={saving}
-              disabled={!dirty || invalid}
-              onClick={() => {
-                const out: Record<string, string> = {};
-                for (const [k, v] of Object.entries(vals)) if (v.trim()) out[k] = v.trim();
-                onSave(out);
-                setVals({});
-              }}
-            >
-              Save credentials
-            </Button>
-          </div>
-        </div>
-      )}
-    </li>
-  );
 }
 
 const HealthLine = ({ name, h }: { name: string; h: Health }) => (
@@ -205,12 +84,7 @@ function SafetyCheckCard() {
 }
 
 export function PlatformTab() {
-  const qc = useQueryClient();
   const q = useQuery({ queryKey: ['platform'], queryFn: () => api.get<Platform>('/admin/platform'), refetchInterval: 15_000 });
-  const save = useAction((values: Record<string, string | null>) => api.put('/admin/platform', { values }), {
-    success: 'Saved.',
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['platform'] }),
-  });
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   const p = q.data!;
@@ -252,17 +126,6 @@ export function PlatformTab() {
             Instagram, WhatsApp and Google only talk to a public https address. Set the APP_URL environment variable where you host this app, then restart it.
           </Notice>
         )}
-      </Card>
-
-      <Card title="One-click sign-in for apps" hint="Optional. Add each provider’s credentials once, and anyone can then connect that app with a single click.">
-        <Notice tone="info" title="You can skip this whole section">
-          Every app can be connected on the Apps page by pasting a token, and that is the easiest way to start. Instagram, for instance, only needs the token from Meta’s <em>Generate token</em> button. You only need these boxes if you want a “Connect with Instagram / Google / Slack” button that signs in other people’s accounts.
-        </Notice>
-        <ul className="mt-3 space-y-2.5">
-          {p.oauthSetup.map((f) => (
-            <FamilyCard key={f.family} fam={f} p={p} saving={save.isPending} onSave={(values) => save.mutate(values)} />
-          ))}
-        </ul>
       </Card>
 
       <Card title="Instagram and WhatsApp webhooks" hint="Needed for WhatsApp. Optional for Instagram, which AgentHive checks every few seconds without a webhook; add one only for instant delivery. Paste these into your Meta app under Webhooks.">

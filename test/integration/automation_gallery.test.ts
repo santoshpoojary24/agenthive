@@ -35,8 +35,6 @@ before(async () => {
   h.world.geminiKeys.add('test-key-not-used');
   await h.svc.settings.set('google.client_id', 'client-id-123');
   await h.svc.settings.set('google.client_secret', 'client-secret-456');
-  await h.svc.settings.set('x.client_id', 'x-client');
-  await h.svc.settings.set('x.client_secret', 'x-secret');
 
   const oauth = async (provider: string, family: string) => {
     const start = await admin.client.post(w(`/apps/${provider}/oauth`), { returnTo: '/' });
@@ -45,7 +43,6 @@ before(async () => {
     return h.svc.connections.list(admin.wid).find((c) => c.provider === provider)!.id;
   };
   ids.youtube = await oauth('youtube', 'google');
-  ids.x = await oauth('x', 'x');
   ids.discord = (await admin.client.post(w('/apps/discord/token'), { fields: { webhookUrl: `${h.world.base('discord')}/api/webhooks/1122334455667788990/tokenAAAAAAAAAAAAAAAAAAAAAA` } })).body.connection.id;
   ids.bluesky = (await admin.client.post(w('/apps/bluesky/token'), { fields: { handle: 'acme.bsky.social', appPassword: 'abcd-efgh-ijkl-mnop' } })).body.connection.id;
   ids.github = (await admin.client.post(w('/apps/github/token'), { fields: { accessToken: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' } })).body.connection.id;
@@ -102,10 +99,10 @@ describe('creating from the gallery', () => {
       ['youtube_shorts_daily', { connections: { youtube: ids.youtube }, inputs: { niche: 'AI tools' } }, /^0 10 \* \* \*$/],
       ['youtube_shorts_daily', { connections: { youtube: ids.youtube }, inputs: { niche: 'AI tools', source: 'ai_news', privacy: 'public' }, requireApproval: false }, /^0 10 \* \* \*$/],
       ['video_ideas_weekly', { connections: { youtube: ids.youtube }, inputs: { niche: 'fitness' } }, /^0 9 \* \* 1$/],
-      ['daily_social_post', { connections: { x: ids.x, bluesky: ids.bluesky, discord: ids.discord }, inputs: { topic: 'candles' } }, /^0 9 \* \* \*$/],
+      ['daily_social_post', { connections: { bluesky: ids.bluesky, discord: ids.discord }, inputs: { topic: 'candles' } }, /^0 9 \* \* \*$/],
       ['ai_models_digest', { connections: { discord: ids.discord }, inputs: {} }, /^0 8 \* \* 1$/],
       ['github_pr_digest', { connections: { github: ids.github, discord: ids.discord }, inputs: { repo: 'acme/web' } }, /^0 9 \* \* 1-5$/],
-      ['release_notes_weekly', { connections: { github: ids.github, x: ids.x }, inputs: { repo: 'acme/web' } }, /^0 16 \* \* 5$/],
+      ['release_notes_weekly', { connections: { github: ids.github, discord: ids.discord }, inputs: { repo: 'acme/web' } }, /^0 16 \* \* 5$/],
     ];
     for (const [key, params, cron] of cases) {
       const r = await fromTemplate(key, params);
@@ -139,16 +136,16 @@ describe('the YouTube Shorts pipeline, end to end', () => {
   let withApproval = '';
 
   it('a test run makes no video, uploads nothing and spends nothing', async () => {
-    const a = (await fromTemplate('youtube_shorts_daily', { connections: { youtube: ids.youtube, x: ids.x }, inputs: { niche: 'AI tools', privacy: 'public' } })).body.automation;
+    const a = (await fromTemplate('youtube_shorts_daily', { connections: { youtube: ids.youtube, bluesky: ids.bluesky }, inputs: { niche: 'AI tools', privacy: 'public' } })).body.automation;
     withApproval = a.id;
     h.llm.reset();
     h.llm.script(JSON.stringify(IDEA));
-    const before = { up: upBefore(), vids: h.world.videoRequests.length, x: h.world.xPosts.length };
+    const before = { up: upBefore(), vids: h.world.videoRequests.length, bsky: h.world.bskyPosts.length };
     const r = await waitRun(await run(a.id, 'test'));
     assert.equal(r.status, 'succeeded', r.error);
     assert.equal(h.world.videoRequests.length, before.vids, 'no video was requested from Google');
     assert.equal(upBefore(), before.up, 'nothing was uploaded');
-    assert.equal(h.world.xPosts.length, before.x, 'nothing was posted');
+    assert.equal(h.world.bskyPosts.length, before.bsky, 'nothing was posted');
     assert.equal(step(r, 'video').output.simulated, true);
     assert.match(step(r, 'video').output.note, /nothing was spent/i);
     assert.equal(step(r, 'trending').output.videos[0].title, 'New phone launch', 'reading trends is real even in a test');
@@ -217,20 +214,17 @@ describe('the YouTube Shorts pipeline, end to end', () => {
     assert.equal(step(done, 'upload'), undefined);
   });
 
-  it('on autopilot with public upload, it announces everywhere, and one failing place does not stop the rest', async () => {
+  it('on autopilot with public upload, it announces on the supported channels', async () => {
     const a = (
-      await fromTemplate('youtube_shorts_daily', { requireApproval: false, connections: { youtube: ids.youtube, x: ids.x, bluesky: ids.bluesky, discord: ids.discord }, inputs: { niche: 'AI tools', privacy: 'public' } })
+      await fromTemplate('youtube_shorts_daily', { requireApproval: false, connections: { youtube: ids.youtube, bluesky: ids.bluesky, discord: ids.discord }, inputs: { niche: 'AI tools', privacy: 'public' } })
     ).body.automation;
     h.llm.reset();
     h.llm.script(JSON.stringify(IDEA));
-    h.world.xFailPost = { status: 402, body: { title: 'CreditsDepleted', detail: 'no credits' } };
     const bsky = h.world.bskyPosts.length;
     const discord = h.world.discordPosts.length;
     const done = await waitRun(await run(a.id));
-    h.world.xFailPost = null;
     assert.equal(done.status, 'succeeded', done.error);
     assert.equal(h.world.youtubeUploads.at(-1)!.meta.status.privacyStatus, 'public');
-    assert.equal(step(done, 'post_x').status, 'failed');
     assert.equal(h.world.bskyPosts.length, bsky + 1);
     assert.equal(h.world.discordPosts.length, discord + 1);
     assert.match(h.world.discordPosts.at(-1).content, /New Short: Five AI tools that save an hour\nhttps:\/\/www\.youtube\.com\/shorts\/yt_video_/);
@@ -239,18 +233,15 @@ describe('the YouTube Shorts pipeline, end to end', () => {
 
 describe('daily publishing', () => {
   it('writes a post, asks first, then publishes to each place', async () => {
-    const a = (await fromTemplate('daily_social_post', { connections: { x: ids.x, bluesky: ids.bluesky, discord: ids.discord }, inputs: { topic: 'new candle scents', tone: 'playful and witty' } })).body.automation;
+    const a = (await fromTemplate('daily_social_post', { connections: { bluesky: ids.bluesky, discord: ids.discord }, inputs: { topic: 'new candle scents', tone: 'playful and witty' } })).body.automation;
     h.llm.reset();
     h.llm.script(JSON.stringify({ post: 'Fresh batch: cedar & fig. Light it, thank us later. 🕯️' }));
     const runId = await run(a.id);
     const waiting = await waitRun(runId, 'waiting');
     assert.match(summaryOf(waiting.approvals[0].id), /cedar & fig/);
-    const x0 = h.world.xPosts.length;
     await admin.client.post(w(`/approvals/${waiting.approvals[0].id}/decide`), { decision: 'approved' });
     const done = await waitRun(runId);
     assert.equal(done.status, 'succeeded', done.error);
-    assert.equal(h.world.xPosts.length, x0 + 1);
-    assert.equal(h.world.xPosts.at(-1).text, 'Fresh batch: cedar & fig. Light it, thank us later. 🕯️');
     assert.equal(h.world.bskyPosts.at(-1).record.text, 'Fresh batch: cedar & fig. Light it, thank us later. 🕯️');
     assert.equal(h.world.discordPosts.at(-1).content, 'Fresh batch: cedar & fig. Light it, thank us later. 🕯️');
     assert.match(h.llm.calls.at(-1)!.messages.map((m: any) => m.text).join('\n'), /playful and witty/);
