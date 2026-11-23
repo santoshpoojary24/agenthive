@@ -96,8 +96,7 @@ export function postgresMigration(sql: string): string {
     .replace(/\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, 'BIGSERIAL PRIMARY KEY')
     .replace(/\bBLOB\b/gi, 'BYTEA')
     .replace(/\s+COLLATE\s+NOCASE\b/gi, '')
-    // Drop SQLite-style triggers — PostgreSQL requires a separate function + CREATE TRIGGER.
-    // The audit_log_no_update / audit_log_no_delete triggers are recreated below as PG triggers.
+    // Drop SQLite-style triggers — PostgreSQL equivalents are created in hardenPostgresSchema().
     .replace(/CREATE\s+TRIGGER\s+\w+\s+BEFORE\s+\w+\s+ON\s+\w+\s+BEGIN[\s\S]*?END\s*;/gi, '')
     .replace(
       /CREATE VIRTUAL TABLE knowledge_fts USING fts5\([\s\S]*?\);/i,
@@ -108,11 +107,7 @@ export function postgresMigration(sql: string): string {
   workspace_id TEXT NOT NULL
 );
 CREATE INDEX idx_knowledge_fts_workspace ON knowledge_fts(workspace_id);
-CREATE INDEX idx_knowledge_fts_search ON knowledge_fts USING GIN (to_tsvector('simple', text));
-CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$;
-CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
-CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();`,
+CREATE INDEX idx_knowledge_fts_search ON knowledge_fts USING GIN (to_tsvector('simple', text));`,
     );
 }
 
@@ -255,6 +250,14 @@ export class Db {
     return waitForWorker(this.workerPort, this.workerState, seq)!;
   }
 
+  /** Send raw SQL to PostgreSQL without any SQLite→PG rewriting (used for migration DDL). */
+  private rawExec(sql: string): void {
+    if (!this.workerPort || !this.workerState) throw new Error('Supabase PostgreSQL connection is closed.');
+    const seq = ++this.workerSeq;
+    this.workerPort.postMessage({ seq, sql, params: [] });
+    waitForWorker(this.workerPort, this.workerState, seq);
+  }
+
   /** Runs fn inside a transaction (savepoints when nested). fn must be synchronous. */
   tx<T>(fn: () => T): T {
     const name = `sp_${this.depth}`;
@@ -276,19 +279,37 @@ export class Db {
   }
 
   migrate(): number {
-    this.exec('CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    if (this.kind === 'postgres') {
+      this.rawExec('CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    } else {
+      this.exec('CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    }
     const applied = new Set(this.all<{ id: number }>('SELECT id FROM _migrations').map((r) => r.id));
     let count = 0;
     for (const m of MIGRATIONS) {
       if (applied.has(m.id)) continue;
-      this.tx(() => {
-        this.exec(this.kind === 'postgres' ? postgresMigration(m.sql) : m.sql);
-        this.run('INSERT INTO _migrations (id, name, applied_at) VALUES (?,?,?)', m.id, m.name, new Date().toISOString());
-      });
+      // Run the migration DDL — for PostgreSQL we bypass postgresQuery() entirely
+      // because migration SQL is already valid DDL (no ? params, no SQLite runtime quirks).
+      if (this.kind === 'postgres') {
+        this.rawExec('BEGIN');
+        try {
+          this.rawExec(postgresMigration(m.sql));
+          this.query('INSERT INTO _migrations (id, name, applied_at) VALUES ($1,$2,$3)', [m.id, m.name, new Date().toISOString()]);
+          this.rawExec('COMMIT');
+        } catch (e) {
+          this.rawExec('ROLLBACK');
+          throw e;
+        }
+      } else {
+        this.tx(() => {
+          this.exec(m.sql);
+          this.run('INSERT INTO _migrations (id, name, applied_at) VALUES (?,?,?)', m.id, m.name, new Date().toISOString());
+        });
+      }
       count++;
     }
     if (this.kind === 'postgres') {
-      this.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email))');
+      this.rawExec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email))');
       this.hardenPostgresSchema();
     }
     return count;
@@ -298,7 +319,10 @@ export class Db {
     const schema = this.get<{ schema: string }>('SELECT current_schema() AS schema')?.schema;
     if (!schema) throw new Error('Could not determine the Supabase database schema.');
     const quotedSchema = `"${schema.replace(/"/g, '""')}"`;
-    this.exec(`DO $agenthive$
+    // Use rawExec for all DDL here — these statements must never go through postgresQuery()
+    // because that function rewrites ? → $n and LIKE → ILIKE, which corrupts DO blocks
+    // and dollar-quoted PL/pgSQL bodies.
+    this.rawExec(`DO $agenthive$
       DECLARE item record;
       BEGIN
         FOR item IN SELECT table_name FROM information_schema.tables
@@ -308,11 +332,28 @@ export class Db {
         END LOOP;
       END;
       $agenthive$`);
-    this.exec(`REVOKE ALL ON SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
-    this.exec(`REVOKE ALL ON ALL TABLES IN SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
-    this.exec(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
-    this.exec(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${quotedSchema} REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated`);
-    this.exec(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${quotedSchema} REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated`);
+    // Audit-log immutability triggers (idempotent — safe to run on every deploy)
+    this.rawExec(`CREATE OR REPLACE FUNCTION agenthive_app.audit_log_immutable()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'audit_log is append-only'; END;
+      $$`);
+    this.rawExec(`DO $agenthive$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'audit_log_no_update') THEN
+          CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+            FOR EACH ROW EXECUTE FUNCTION agenthive_app.audit_log_immutable();
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'audit_log_no_delete') THEN
+          CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+            FOR EACH ROW EXECUTE FUNCTION agenthive_app.audit_log_immutable();
+        END IF;
+      END;
+      $agenthive$`);
+    this.rawExec(`REVOKE ALL ON SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
+    this.rawExec(`REVOKE ALL ON ALL TABLES IN SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
+    this.rawExec(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA ${quotedSchema} FROM PUBLIC, anon, authenticated`);
+    this.rawExec(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${quotedSchema} REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated`);
+    this.rawExec(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${quotedSchema} REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated`);
   }
 
   close(): void {
