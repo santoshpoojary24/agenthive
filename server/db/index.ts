@@ -96,6 +96,9 @@ export function postgresMigration(sql: string): string {
     .replace(/\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, 'BIGSERIAL PRIMARY KEY')
     .replace(/\bBLOB\b/gi, 'BYTEA')
     .replace(/\s+COLLATE\s+NOCASE\b/gi, '')
+    // Drop SQLite-style triggers — PostgreSQL requires a separate function + CREATE TRIGGER.
+    // The audit_log_no_update / audit_log_no_delete triggers are recreated below as PG triggers.
+    .replace(/CREATE\s+TRIGGER\s+\w+\s+BEFORE\s+\w+\s+ON\s+\w+\s+BEGIN[\s\S]*?END\s*;/gi, '')
     .replace(
       /CREATE VIRTUAL TABLE knowledge_fts USING fts5\([\s\S]*?\);/i,
       `CREATE TABLE knowledge_fts (
@@ -105,7 +108,11 @@ export function postgresMigration(sql: string): string {
   workspace_id TEXT NOT NULL
 );
 CREATE INDEX idx_knowledge_fts_workspace ON knowledge_fts(workspace_id);
-CREATE INDEX idx_knowledge_fts_search ON knowledge_fts USING GIN (to_tsvector('simple', text));`,
+CREATE INDEX idx_knowledge_fts_search ON knowledge_fts USING GIN (to_tsvector('simple', text));
+CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$;
+CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
+CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();`,
     );
 }
 
