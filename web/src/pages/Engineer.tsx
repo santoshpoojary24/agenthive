@@ -18,6 +18,43 @@ import { Thread } from './engineer/Thread';
 import { ROLE_COLOR } from './engineer/Blocks';
 import { StaffBadge } from '../ui/badge';
 
+const AI_PROVIDERS = [
+  { id: '', label: 'Auto (workspace)' },
+  { id: 'nvidia', label: 'NVIDIA NIM' },
+  { id: 'google', label: 'Google Gemini' },
+  { id: 'openrouter', label: 'OpenRouter' },
+  { id: 'cohere', label: 'Cohere' },
+  { id: 'requesty', label: 'Requesty' },
+  { id: 'agnes', label: 'Agnes AI' },
+  { id: 'blaze', label: 'BlazeAPI' },
+  { id: 'xkiro', label: 'xKiro' },
+] as const;
+
+function ProviderPicker() {
+  const { api, can } = useWs();
+  const status = useWQuery<{ preferredProvider: string | null }>('/ai/providers');
+  const current = status.data?.preferredProvider ?? '';
+  const [saving, setSaving] = useState(false);
+  const setProvider = async (id: string) => {
+    setSaving(true);
+    try { await api.put('/ai/provider', { provider: id || null }); } finally { setSaving(false); }
+  };
+  if (!can('admin') || status.isLoading) return null;
+  return (
+    <select
+      value={current}
+      onChange={(e) => void setProvider(e.target.value)}
+      disabled={saving}
+      className="rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
+      title="AI provider for this workspace"
+    >
+      {AI_PROVIDERS.map((p) => (
+        <option key={p.id} value={p.id}>{p.label}</option>
+      ))}
+    </select>
+  );
+}
+
 const EXAMPLES = [
   'A TypeScript function that turns any text into a URL slug, with tests',
   'A small Express API with a /health route and one POST route that saves notes to a JSON file',
@@ -202,7 +239,7 @@ export default function Engineer() {
           <Code2 size={18} className="text-brand" aria-hidden />
           <h1 className="whitespace-nowrap font-display text-base font-semibold">AI Engineer</h1>
           <span className="hidden sm:inline-flex">
-            <Pill tone="neutral">Gemini</Pill>
+            <ProviderPicker />
           </span>
           <div className="ml-auto flex items-center gap-1.5">
             <Button size="sm" icon={<Terminal size={15} />} onClick={() => setEditors(true)}>

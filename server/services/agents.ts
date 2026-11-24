@@ -28,6 +28,7 @@ export interface AgentRow {
   tone: string;
   language: string;
   tier: Tier | null;
+  ai_provider: string | null;
   avatar_color: string;
   status: 'active' | 'paused';
   autonomy: 'ask' | 'auto';
@@ -50,6 +51,7 @@ export interface AgentInput {
   tone?: string;
   language?: string;
   tier?: Tier | null;
+  aiProvider?: string | null;
   avatarColor?: string;
   status?: 'active' | 'paused';
   autonomy?: 'ask' | 'auto';
@@ -239,8 +241,8 @@ export class AgentService {
     const count = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM agents WHERE workspace_id = ?', workspaceId)?.c ?? 0;
     const manager = this.db.get<{ id: string }>('SELECT id FROM agents WHERE workspace_id = ? AND is_manager = 1', workspaceId);
     this.db.run(
-      `INSERT INTO agents (id, workspace_id, name, title, role_key, persona, instructions, goals, tone, language, tier, avatar_color, status, autonomy, monthly_budget_usd, reports_to, is_manager, can_delegate, created_by, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
+      `INSERT INTO agents (id, workspace_id, name, title, role_key, persona, instructions, goals, tone, language, tier, ai_provider, avatar_color, status, autonomy, monthly_budget_usd, reports_to, is_manager, can_delegate, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
       id,
       workspaceId,
       input.name.trim(),
@@ -252,6 +254,7 @@ export class AgentService {
       input.tone ?? tpl?.tone ?? 'friendly and professional',
       input.language ?? 'the same language the customer writes in',
       input.tier ?? tpl?.tier ?? null,
+      input.aiProvider ?? null,
       input.avatarColor ?? tpl?.avatarColor ?? PALETTE[count % PALETTE.length],
       input.status ?? 'active',
       input.autonomy ?? tpl?.autonomy ?? 'ask',
@@ -274,7 +277,7 @@ export class AgentService {
     }
     const m = <T>(v: T | undefined, d: T) => (v === undefined ? d : v);
     this.db.run(
-      `UPDATE agents SET name=?, title=?, persona=?, instructions=?, goals=?, tone=?, language=?, tier=?, avatar_color=?, status=?, autonomy=?,
+      `UPDATE agents SET name=?, title=?, persona=?, instructions=?, goals=?, tone=?, language=?, tier=?, ai_provider=?, avatar_color=?, status=?, autonomy=?,
        monthly_budget_usd=?, reports_to=?, can_delegate=?, updated_at=? WHERE id=? AND workspace_id=?`,
       m(patch.name, cur.name).trim(),
       m(patch.title, cur.title).trim(),
@@ -284,6 +287,7 @@ export class AgentService {
       m(patch.tone, cur.tone),
       m(patch.language, cur.language),
       m(patch.tier, cur.tier),
+      patch.aiProvider === undefined ? cur.ai_provider : (patch.aiProvider ?? null),
       m(patch.avatarColor, cur.avatar_color),
       m(patch.status, cur.status),
       m(patch.autonomy, cur.autonomy),
@@ -823,9 +827,10 @@ export class AgentService {
       const { decls, impls } = this.buildTools(agent, task);
       const system = this.systemPrompt(agent, task, decls.map((d) => d.name));
       const tier = agent.tier ?? this.llm.defaultTier(task.workspace_id);
+      const preferredProvider = agent.ai_provider ?? null;
       let messages = parseJson<LlmMessage[]>(task.transcript_json, []);
       if (!messages.length) messages = [{ role: 'user', text: this.taskPrompt(task) }];
-      const meta = { workspaceId: task.workspace_id, agentId: agent.id, taskId: task.id, runId: task.run_id, purpose: 'agent.task' };
+      const meta = { workspaceId: task.workspace_id, agentId: agent.id, taskId: task.id, runId: task.run_id, purpose: 'agent.task', preferredProvider };
 
       for (let step = 0; step < this.config.agentMaxSteps; step++) {
         if (Date.now() > deadline) return this.finish(task, 'failed', { error: 'The task took too long and was stopped.' });

@@ -403,11 +403,11 @@ function ProfileTab({ agent }: { agent: Agent }) {
   const cur = useCurrency();
   const nav = useNavigate();
   const confirm = useConfirm();
-  const [f, setF] = useState(() => ({ name: agent.name, title: agent.title, persona: agent.persona, instructions: agent.instructions, goals: agent.goals, tone: agent.tone, language: agent.language, tier: agent.tier ?? '', avatarColor: agent.avatarColor, budget: amountField(agent.monthlyBudgetUsd), canDelegate: agent.canDelegate }));
+  const [f, setF] = useState(() => ({ name: agent.name, title: agent.title, persona: agent.persona, instructions: agent.instructions, goals: agent.goals, tone: agent.tone, language: agent.language, tier: agent.tier ?? '', aiProvider: agent.aiProvider ?? '', avatarColor: agent.avatarColor, budget: amountField(agent.monthlyBudgetUsd), canDelegate: agent.canDelegate }));
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const dirty = useMemo(() => JSON.stringify(f) !== JSON.stringify({ name: agent.name, title: agent.title, persona: agent.persona, instructions: agent.instructions, goals: agent.goals, tone: agent.tone, language: agent.language, tier: agent.tier ?? '', avatarColor: agent.avatarColor, budget: amountField(agent.monthlyBudgetUsd), canDelegate: agent.canDelegate }), [f, agent]);
+  const dirty = useMemo(() => JSON.stringify(f) !== JSON.stringify({ name: agent.name, title: agent.title, persona: agent.persona, instructions: agent.instructions, goals: agent.goals, tone: agent.tone, language: agent.language, tier: agent.tier ?? '', aiProvider: agent.aiProvider ?? '', avatarColor: agent.avatarColor, budget: amountField(agent.monthlyBudgetUsd), canDelegate: agent.canDelegate }), [f, agent]);
   const save = useAction(
-    () => api.patch(`/agents/${agent.id}`, { name: f.name.trim(), title: f.title.trim(), persona: f.persona, instructions: f.instructions, goals: f.goals, tone: f.tone, language: f.language, tier: f.tier || null, avatarColor: f.avatarColor, monthlyBudgetUsd: f.budget.trim() === '' ? null : f.budget === amountField(agent.monthlyBudgetUsd) ? agent.monthlyBudgetUsd : usdFromField(f.budget), canDelegate: f.canDelegate }),
+    () => api.patch(`/agents/${agent.id}`, { name: f.name.trim(), title: f.title.trim(), persona: f.persona, instructions: f.instructions, goals: f.goals, tone: f.tone, language: f.language, tier: f.tier || null, aiProvider: f.aiProvider || null, avatarColor: f.avatarColor, monthlyBudgetUsd: f.budget.trim() === '' ? null : f.budget === amountField(agent.monthlyBudgetUsd) ? agent.monthlyBudgetUsd : usdFromField(f.budget), canDelegate: f.canDelegate }),
     { invalidate: ['/agents', ''], success: 'Saved.' },
   );
   const remove = useAction(() => api.del(`/agents/${agent.id}`), {
@@ -461,6 +461,19 @@ function ProfileTab({ agent }: { agent: Agent }) {
             <option value="smart">Smartest</option>
             <option value="balanced">Balanced</option>
             <option value="economy">Economy</option>
+          </Select>
+        </Field>
+        <Field label="AI provider" hint="Prefer a specific provider. Falls back automatically if unavailable.">
+          <Select value={f.aiProvider} onChange={(e) => set('aiProvider', e.target.value)} disabled={ro}>
+            <option value="">Automatic (workspace default)</option>
+            <option value="nvidia">NVIDIA NIM</option>
+            <option value="google">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="cohere">Cohere</option>
+            <option value="requesty">Requesty</option>
+            <option value="agnes">Agnes AI</option>
+            <option value="blaze">BlazeAPI</option>
+            <option value="xkiro">xKiro</option>
           </Select>
         </Field>
         <Field label={`Monthly spending limit (${cur.code})`} hint="Leave empty for no separate limit.">

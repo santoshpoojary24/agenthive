@@ -17,6 +17,7 @@ export interface LlmMeta {
   taskId?: string | null;
   runId?: string | null;
   purpose: string;
+  preferredProvider?: string | null;
 }
 
 interface RoutedProvider {
@@ -92,7 +93,7 @@ export class LlmGateway {
     return p;
   }
 
-  private providerChain(workspaceId: string, tier: Tier = 'balanced'): RoutedProvider[] {
+  private providerChain(workspaceId: string, tier: Tier = 'balanced', overrideProvider?: string | null): RoutedProvider[] {
     const googleKey = this.workspaceKey(workspaceId);
     if (this.injectedFactory) {
       const key = googleKey ?? this.config.gemini.apiKey;
@@ -103,7 +104,9 @@ export class LlmGateway {
     }
 
     const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
-    const preferred = row ? parseJson<{ aiProvider?: AiProviderId | null }>(row.settings_json, {}).aiProvider : null;
+    const wsPreferred = row ? parseJson<{ aiProvider?: AiProviderId | null }>(row.settings_json, {}).aiProvider : null;
+    // per-call override > workspace setting > google (if has key) > order
+    const preferred = (overrideProvider as AiProviderId | null | undefined) ?? wsPreferred;
     const order = preferred && this.config.aiProviders.order.includes(preferred)
       ? [preferred, ...this.config.aiProviders.order.filter((id) => id !== preferred)]
       : googleKey
@@ -407,7 +410,7 @@ export class LlmGateway {
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
-    const chain = this.providerChain(meta.workspaceId, req.tier);
+    const chain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider);
     if (!chain.length) this.providerFor(meta.workspaceId);
     let res: LlmResponse | undefined;
     let routedVia: AiProviderId | undefined;

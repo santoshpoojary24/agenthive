@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ArrowUp, History, MessageSquarePlus, Plus, Trash2, Wand2 } from 'lucide-react';
 import { useWs } from '../lib/session';
 import { errorText } from '../lib/api';
-import { useWQuery } from '../lib/query';
+import { useAction, useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
 import type { AssistantConversationSummary, AssistantMessage, AssistantSuggestion } from '../lib/types';
 import { Button, ErrorState, IconButton, Kbd, Loading, Notice } from '../ui/kit';
@@ -15,6 +15,40 @@ import { iconFor } from './automations/shared';
 import { Markdown } from './assistant/Markdown';
 import { AssistantBubble, Composer, isWorking, type ConversationData, type Status } from './assistant/Chat';
 import { ArtSpark } from '../ui/art';
+
+const AI_PROVIDERS = [
+  { id: '', label: 'Auto (workspace)' },
+  { id: 'nvidia', label: 'NVIDIA NIM' },
+  { id: 'google', label: 'Google Gemini' },
+  { id: 'openrouter', label: 'OpenRouter' },
+  { id: 'cohere', label: 'Cohere' },
+  { id: 'requesty', label: 'Requesty' },
+  { id: 'agnes', label: 'Agnes AI' },
+  { id: 'blaze', label: 'BlazeAPI' },
+  { id: 'xkiro', label: 'xKiro' },
+] as const;
+
+function ProviderPicker() {
+  const { api, can } = useWs();
+  const status = useWQuery<{ preferredProvider: string | null }>('/ai/providers');
+  const current = status.data?.preferredProvider ?? '';
+  const setProvider = useAction((id: string) => api.put('/ai/provider', { provider: id || null }), {
+    invalidate: ['/ai/providers'],
+  });
+  if (!can('admin') || status.isLoading) return null;
+  return (
+    <select
+      value={current}
+      onChange={(e) => setProvider.mutate(e.target.value)}
+      className="rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
+      title="AI provider for this workspace"
+    >
+      {AI_PROVIDERS.map((p) => (
+        <option key={p.id} value={p.id}>{p.label}</option>
+      ))}
+    </select>
+  );
+}
 
 /* ---------------------------------------------------------- history list */
 function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (id: string) => void; onNew: () => void }) {
@@ -277,6 +311,7 @@ export default function Assistant() {
         <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
           <Wand2 size={18} className="text-brand" aria-hidden />
           <h2 className="font-display text-base font-semibold">Assistant</h2>
+          <div className="ml-2 hidden lg:block"><ProviderPicker /></div>
           <div className="ml-auto flex items-center gap-1.5 lg:hidden">
             <Button size="sm" icon={<History size={15} />} onClick={() => setHistoryOpen(true)}>
               Chat history

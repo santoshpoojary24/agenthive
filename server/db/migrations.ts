@@ -937,4 +937,11 @@ ALTER TABLE usage_ledger ADD COLUMN provider TEXT NOT NULL DEFAULT 'google';
 ALTER TABLE usage_ledger ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1;
 `,
   },
+  {
+    id: 17,
+    name: 'agent_ai_provider',
+    sql: `
+ALTER TABLE agents ADD COLUMN ai_provider TEXT NULL;
+`,
+  },
 ];

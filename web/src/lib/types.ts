@@ -39,6 +39,7 @@ export interface Agent {
   tone: string;
   language: string;
   tier: 'smart' | 'balanced' | 'economy' | null;
+  aiProvider: string | null;
   avatarColor: string;
   status: 'active' | 'paused';
   autonomy: 'ask' | 'auto';
