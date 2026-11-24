@@ -360,17 +360,36 @@ describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', 
       assert.equal(chat.status, 200);
       assert.equal(calls.at(-1)?.model, 'meta/llama-3.3-70b-instruct');
 
-      // 3. Auto-fallback when chosen model/provider fails (e.g. 404) -> falls back to openrouter
+      // 3. Auto-recovery within NVIDIA when an old/404 model is tried -> finds a working NVIDIA model
       const patchedAgent = await client.patch(w(`/agents/${createdAgent.body.agent.id}`), {
         aiProvider: 'nvidia',
         aiModel: 'broken-model-404',
       });
       assert.equal(patchedAgent.status, 200);
+      const recoveredRes = await h.svc.llm.generate(
+        { workspaceId: wid, purpose: 'in-provider-recovery-test', preferredProvider: 'nvidia', preferredModel: 'broken-model-404' },
+        { system: 'Hi', messages: [{ role: 'user', text: 'hi' }], tier: 'balanced' },
+      );
+      assert.equal(recoveredRes.provider, 'nvidia');
+      assert.notEqual(recoveredRes.model, 'broken-model-404');
+
+      // 3b. Cross-provider fallback when every NVIDIA candidate fails (e.g. broken NVIDIA model -> OpenRouter)
       const fallbackRes = await h.svc.llm.generate(
-        { workspaceId: wid, purpose: 'fallback-404-test', preferredProvider: 'nvidia', preferredModel: 'broken-model-404' },
+        { workspaceId: wid, purpose: 'fallback-openrouter-test', preferredProvider: 'openrouter', preferredModel: 'broken-model-404' },
         { system: 'Hi', messages: [{ role: 'user', text: 'hi' }], tier: 'balanced' },
       );
       assert.equal(fallbackRes.provider, 'openrouter');
+
+      // 3c. POST /ai/discover finds working models on each configured key and caches them
+      const discover = await client.post(w('/ai/discover'));
+      assert.equal(discover.status, 200, JSON.stringify(discover.body));
+      const nvidiaDiscovered = discover.body.result.providers.find((p: any) => p.provider === 'nvidia');
+      assert.equal(nvidiaDiscovered.ok, true);
+      assert.ok(nvidiaDiscovered.models.some((m: any) => m.ok && m.model === 'meta/llama-3.3-70b-instruct'));
+
+      const catalogAfter = await client.get(w('/ai/models'));
+      const nvidiaCatalogAfter = catalogAfter.body.providers.find((p: any) => p.id === 'nvidia');
+      assert.ok(nvidiaCatalogAfter.workingModels.includes('meta/llama-3.3-70b-instruct'));
 
       // 4. Assistant conversation stores per-conversation aiProvider & aiModel
       const conv = await client.post(w('/assistant/conversations'), {

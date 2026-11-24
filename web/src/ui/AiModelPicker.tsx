@@ -7,6 +7,7 @@ export interface AiModelProviderOption {
   name: string;
   configured: boolean;
   defaultModel: string;
+  workingModels?: string[];
   models: string[];
 }
 
@@ -50,7 +51,9 @@ export function AiModelPicker({
   const providers = catalog.data?.providers ?? [];
   const selectedProvider = providers.find((p) => p.id === provider);
   const knownModels = selectedProvider?.models ?? [];
+  const workingSet = new Set(selectedProvider?.workingModels ?? []);
   const modelOptions = model && !knownModels.includes(model) ? [model, ...knownModels] : knownModels;
+  const labelForModel = (m: string) => (workingSet.has(m) ? `✓ ${m}` : m);
 
   const handleProviderChange = (nextProvider: string) => {
     setCustomMode(false);
@@ -118,7 +121,7 @@ export function AiModelPicker({
               </option>
               {modelOptions.map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {labelForModel(m)}
                 </option>
               ))}
               <option value={CUSTOM_SENTINEL}>Custom model ID…</option>

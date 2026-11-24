@@ -30,10 +30,13 @@ interface RoutedProvider {
 }
 
 const MODELS_CACHE_TTL_MS = 5 * 60_000;
+const MODEL_COOLDOWN_MS = 15 * 60_000;
 
 export class LlmGateway {
   private providers = new Map<string, LlmProvider>();
   private modelCache = new Map<string, { at: number; models: string[] }>();
+  private verifiedModels = new Map<AiProviderId, string[]>();
+  private coolingModels = new Map<string, number>();
   private factory: LlmProviderFactory;
   private readonly injectedFactory: boolean;
 
@@ -236,33 +239,72 @@ export class LlmGateway {
     const configs = new Map(this.config.aiProviders.providers.map((p) => [p.id, p]));
     const ids = [...new Set([...this.config.aiProviders.order, ...this.config.aiProviders.providers.map((p) => p.id)])];
     const now = Date.now();
+    const googleKey = this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
     const providers = await Promise.all(
       ids.map(async (id) => {
         const provider = configs.get(id)!;
-        const configured = id === 'google' ? Boolean(this.config.gemini.apiKey || this.workspaceKey(workspaceId)) : Boolean(provider.apiKey);
-        const defaultModel = id === 'google' ? this.config.gemini.models[tier] : provider.models[tier];
-        let models: string[];
-        if (!configured || id === 'google') {
-          models = staticModelsFor(provider, this.config.gemini);
+        const configured = id === 'google' ? Boolean(googleKey) : Boolean(provider.apiKey);
+        const workingModels = this.verifiedModels.get(id) ?? [];
+        const defaultModel = workingModels[0] ?? (id === 'google' ? this.config.gemini.models[tier] : provider.models[tier]);
+        let discovered: string[];
+        if (!configured) {
+          discovered = staticModelsFor(provider, this.config.gemini);
         } else {
-          const cached = this.modelCache.get(id);
+          const cacheKey = id === 'google' ? `google:${googleKey}` : id;
+          const cached = this.modelCache.get(cacheKey);
           if (cached && now - cached.at < MODELS_CACHE_TTL_MS) {
-            models = cached.models;
+            discovered = cached.models;
           } else {
-            models = await discoverRemoteModels(provider, this.fetcher, this.config.gemini);
-            this.modelCache.set(id, { at: now, models });
+            discovered = await discoverRemoteModels(provider, this.fetcher, this.config.gemini, {
+              googleKey,
+              geminiBaseUrl: this.config.endpoints.gemini !== DEFAULT_ENDPOINTS.gemini ? this.config.endpoints.gemini : undefined,
+            });
+            this.modelCache.set(cacheKey, { at: now, models: discovered });
           }
         }
+        const models = [...new Set([...workingModels, ...discovered])];
         return {
           id,
           name: provider.name,
           configured,
           defaultModel,
+          workingModels,
           models,
         };
       }),
     );
     return { preferredProvider, preferredModel, providers };
+  }
+
+  private markModelWorking(id: AiProviderId, model: string): void {
+    const clean = model.trim();
+    if (!clean) return;
+    this.coolingModels.delete(`${id}:${clean}`);
+    const existing = this.verifiedModels.get(id) ?? [];
+    this.verifiedModels.set(id, [clean, ...existing.filter((m) => m !== clean)].slice(0, 20));
+  }
+
+  private coolModel(id: AiProviderId, model: string): void {
+    this.coolingModels.set(`${id}:${model}`, Date.now() + MODEL_COOLDOWN_MS);
+  }
+
+  private isModelCooling(id: AiProviderId, model: string): boolean {
+    const until = this.coolingModels.get(`${id}:${model}`);
+    if (!until) return false;
+    if (until <= Date.now()) {
+      this.coolingModels.delete(`${id}:${model}`);
+      return false;
+    }
+    return true;
+  }
+
+  private candidateModelsFor(id: AiProviderId, providerConfig: AiProviderConfig, primaryModel: string, maxCount = 3): string[] {
+    const verified = this.verifiedModels.get(id) ?? [];
+    const cached = this.modelCache.get(id)?.models ?? [];
+    const staticList = staticModelsFor(providerConfig, this.config.gemini);
+    const all = [...new Set([primaryModel, ...verified, ...staticList, ...cached].filter(Boolean))];
+    const ready = all.filter((m) => !this.isModelCooling(id, m));
+    return (ready.length ? ready : [primaryModel]).slice(0, maxCount);
   }
 
   private async liveQuota(provider: AiProviderConfig) {
@@ -356,15 +398,18 @@ export class LlmGateway {
         if (!provider?.apiKey) return [];
         return [
           (async () => {
+            const client = new OpenAiCompatibleProvider(provider, this.fetcher);
             const request: LlmRequest = {
               system: 'Reply with the single word: ok',
               messages: [{ role: 'user', text: 'ping' }],
               tier: 'balanced',
               maxOutputTokens: 256,
             };
+            const probed: ProviderKeyDiagnosis['models'] = [];
             try {
-              const response = await new OpenAiCompatibleProvider(provider, this.fetcher).generate(request, 25_000);
+              const response = await client.generate(request, 25_000);
               const model = response.model || provider.models.balanced;
+              this.markModelWorking(id, model);
               return {
                 provider: id,
                 name: provider.name,
@@ -373,17 +418,55 @@ export class LlmGateway {
                 ok: true,
                 models: [{ model, ok: true }],
                 suggestedTier: null,
-                summary: `${provider.name} accepted its key and answered with the balanced model.`,
+                summary: `${provider.name} accepted its key and answered with ${model}.`,
               };
             } catch (error) {
               const reason = error instanceof Error ? error.message : `${provider.name} test failed.`;
+              const kind = error instanceof LlmError ? error.kind : 'unavailable';
+              probed.push({ model: provider.models.balanced, ok: false, reason, kind });
+              // If the key itself was not rejected (401/403) or rate-limited, probe candidate models on this key!
+              if (kind === 'bad_request' || kind === 'empty') {
+                this.coolModel(id, provider.models.balanced);
+                const discovered = await discoverRemoteModels(provider, this.fetcher, this.config.gemini);
+                this.modelCache.set(id, { at: Date.now(), models: discovered });
+                const candidates = [...new Set([...staticModelsFor(provider, this.config.gemini), ...discovered])]
+                  .filter((m) => m !== provider.models.balanced)
+                  .slice(0, 5);
+                for (const candidate of candidates) {
+                  try {
+                    const res = await client.generate({ ...request, model: candidate }, 20_000);
+                    const workingModel = res.model || candidate;
+                    this.markModelWorking(id, workingModel);
+                    probed.push({ model: workingModel, ok: true });
+                    return {
+                      provider: id,
+                      name: provider.name,
+                      keySource: 'server',
+                      inFallbackOrder,
+                      ok: true,
+                      models: probed,
+                      suggestedTier: null,
+                      summary: `${provider.name} default model (${provider.models.balanced}) failed, but working model found: ${workingModel}.`,
+                    };
+                  } catch (subErr) {
+                    const subKind = subErr instanceof LlmError ? subErr.kind : 'unavailable';
+                    probed.push({
+                      model: candidate,
+                      ok: false,
+                      reason: subErr instanceof Error ? subErr.message : 'Test failed.',
+                      kind: subKind,
+                    });
+                    if (subKind === 'auth' || subKind === 'rate_limit') break;
+                  }
+                }
+              }
               return {
                 provider: id,
                 name: provider.name,
                 keySource: 'server',
                 inFallbackOrder,
                 ok: false,
-                models: [{ model: provider.models.balanced, ok: false, reason, kind: error instanceof LlmError ? error.kind : 'unavailable' }],
+                models: probed,
                 suggestedTier: null,
                 summary: reason,
               };
@@ -447,7 +530,12 @@ export class LlmGateway {
     const models: ProviderKeyDiagnosis['models'] = [];
     for (const model of provider.modelsToProbe()) {
       const r = await provider.probe(model);
-      models.push(r.ok ? { model, ok: true } : { model, ok: false, reason: r.reason, kind: r.kind });
+      if (r.ok) {
+        this.markModelWorking('google', model);
+        models.push({ model, ok: true });
+      } else {
+        models.push({ model, ok: false, reason: r.reason, kind: r.kind });
+      }
       if (!r.ok && r.kind === 'auth') break; // every model will say the same
     }
     const working = models.filter((m) => m.ok);
@@ -483,6 +571,79 @@ export class LlmGateway {
     return (this.db.get<{ ai_tier: Tier }>('SELECT ai_tier FROM workspaces WHERE id = ?', workspaceId)?.ai_tier ?? 'balanced') as Tier;
   }
 
+  /** Discovers models on every configured API key and probes candidates to find which models actually work. */
+  async discoverWorkingModels(workspaceId: string): Promise<KeyDiagnosis> {
+    const workspaceKey = this.workspaceKey(workspaceId);
+    const configured = new Map(this.config.aiProviders.providers.map((p) => [p.id, p]));
+    const serverGoogleKey = this.config.gemini.apiKey || configured.get('google')?.apiKey;
+    const googleKeys: { key: string; keySource: ProviderKeyDiagnosis['keySource'] }[] = [];
+    if (workspaceKey) googleKeys.push({ key: workspaceKey, keySource: 'workspace' });
+    if (serverGoogleKey && !googleKeys.some(({ key }) => key === serverGoogleKey)) googleKeys.push({ key: serverGoogleKey, keySource: 'server' });
+    const ids = [...new Set([...this.config.aiProviders.order, ...this.config.aiProviders.providers.map((p) => p.id)])];
+    if (googleKeys.length && !ids.includes('google')) ids.unshift('google');
+
+    const providers = await Promise.all(
+      ids.flatMap((id): Promise<ProviderKeyDiagnosis>[] => {
+        const inFallbackOrder = this.config.aiProviders.order.includes(id);
+        if (id === 'google') {
+          return googleKeys.map(({ key, keySource }) => this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder));
+        }
+        const provider = configured.get(id);
+        if (!provider?.apiKey) return [];
+        return [
+          (async () => {
+            const discovered = await discoverRemoteModels(provider, this.fetcher, this.config.gemini);
+            this.modelCache.set(id, { at: Date.now(), models: discovered });
+            const candidates = [...new Set([...staticModelsFor(provider, this.config.gemini), ...discovered])].slice(0, 6);
+            const client = new OpenAiCompatibleProvider(provider, this.fetcher);
+            const probed: ProviderKeyDiagnosis['models'] = [];
+            for (const model of candidates) {
+              try {
+                const res = await client.generate(
+                  { system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced', model, maxOutputTokens: 256 },
+                  18_000,
+                );
+                const workingId = res.model || model;
+                this.markModelWorking(id, workingId);
+                probed.push({ model: workingId, ok: true });
+              } catch (err) {
+                const kind = err instanceof LlmError ? err.kind : 'unavailable';
+                if (kind === 'bad_request' || kind === 'empty') this.coolModel(id, model);
+                probed.push({
+                  model,
+                  ok: false,
+                  reason: err instanceof Error ? err.message : 'Test failed.',
+                  kind,
+                });
+                if (kind === 'auth' || kind === 'rate_limit') break;
+              }
+            }
+            const working = probed.filter((m) => m.ok);
+            return {
+              provider: id,
+              name: provider.name,
+              keySource: 'server',
+              inFallbackOrder,
+              ok: working.length > 0,
+              models: probed,
+              suggestedTier: null,
+              summary: working.length
+                ? `Found ${working.length} working model${working.length === 1 ? '' : 's'} on ${provider.name}: ${working.map((m) => m.model).join(', ')}.`
+                : probed[0]?.reason ?? `No working models found on ${provider.name}.`,
+            };
+          })(),
+        ];
+      }),
+    );
+
+    const passed = providers.filter((p) => p.ok).length;
+    const ok = providers.length > 0 && passed === providers.length;
+    const summary = providers.length === 0
+      ? 'No AI provider keys are configured.'
+      : `Scanned ${providers.length} provider${providers.length === 1 ? '' : 's'}; ${passed} returned working model(s).`;
+    return { ok, providers, summary };
+  }
+
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
@@ -492,16 +653,39 @@ export class LlmGateway {
     let routedVia: AiProviderId | undefined;
     let lastError: unknown;
     for (const item of chain) {
-      try {
-        const providerReq = item.modelOverride ? { ...req, model: item.modelOverride } : req;
-        res = await item.provider.generate(providerReq);
-        routedVia = item.id;
-        break;
-      } catch (error) {
-        lastError = error;
-        if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
-        if (error.kind === 'auth') this.providers.clear();
+      if (item.id === 'google') {
+        try {
+          const providerReq = item.modelOverride ? { ...req, model: item.modelOverride } : req;
+          res = await item.provider.generate(providerReq);
+          routedVia = item.id;
+          this.markModelWorking('google', res.model);
+          break;
+        } catch (error) {
+          lastError = error;
+          if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
+          if (error.kind === 'auth') this.providers.clear();
+        }
+        continue;
       }
+
+      const candidates = this.candidateModelsFor(item.id, item.config, item.config.model, 3);
+      for (const model of candidates) {
+        try {
+          res = await item.provider.generate({ ...req, model });
+          routedVia = item.id;
+          this.markModelWorking(item.id, res.model || model);
+          break;
+        } catch (error) {
+          lastError = error;
+          if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
+          if (error.kind === 'bad_request' || error.kind === 'empty') {
+            this.coolModel(item.id, model);
+            continue; // try another working model on this same API key
+          }
+          break; // auth / rate_limit / unavailable: move straight to the next provider
+        }
+      }
+      if (res && routedVia) break;
     }
     if (!res || !routedVia) throw lastError ?? new LlmError('No configured AI provider could answer.', 'unavailable');
     const costUsd = this.usage.record({

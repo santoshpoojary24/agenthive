@@ -136,4 +136,22 @@ describe('OpenAI-compatible AI providers', () => {
     assert.ok(models.includes('nvidia/nemotron-3-ultra-550b-a55b'));
     assert.ok(!models.includes('nvidia/nv-embedqa-e5-v5'));
   });
+
+  it('discovers Google Gemini generateContent models from /v1beta/models', async () => {
+    const models = await discoverRemoteModels(
+      config('google'),
+      async (url) => {
+        assert.ok(String(url).includes('/v1beta/models'));
+        return new Response(JSON.stringify({
+          models: [
+            { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+          ],
+        }), { status: 200 });
+      },
+    );
+
+    assert.ok(models.includes('gemini-4-hydrogen'));
+    assert.ok(!models.includes('gemini-embedding-001'));
+  });
 });

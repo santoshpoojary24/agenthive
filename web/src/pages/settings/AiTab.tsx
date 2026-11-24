@@ -115,7 +115,14 @@ export function AiTab() {
     },
   );
   const [test, setTest] = useState<AiKeyTestResult | null>(null);
-  const runTest = useAction(() => api.post<{ result: AiKeyTestResult }>('/ai/test'), { onSuccess: (r) => setTest(r.result) });
+  const runTest = useAction(() => api.post<{ result: AiKeyTestResult }>('/ai/test'), {
+    invalidate: ['/ai/models', '/ai/providers'],
+    onSuccess: (r) => setTest(r.result),
+  });
+  const discoverModels = useAction(() => api.post<{ result: AiKeyTestResult }>('/ai/discover'), {
+    invalidate: ['/ai/models', '/ai/providers'],
+    onSuccess: (r) => setTest(r.result),
+  });
 
   const source = ws.aiKeySource;
   const providerRows = providerStatus.data?.providers ?? [];
@@ -261,13 +268,18 @@ export function AiTab() {
         </Card>
       </form>
       <Card
-        title="Test all provider keys"
-        hint="Tests each configured provider with a short request. Gemini checks its configured models; other providers check their Balanced model. A failed provider does not fall back to another during this test. Requests may consume quota or incur charges and are excluded from workspace usage totals."
+        title="Test all provider keys & find working models"
+        hint="Tests each configured provider and scans candidate models on your API keys to find which models currently work. Working models are prioritized automatically in Assistant, Team AI Agents, and AI Engineer."
         footer={
           admin && (
-            <Button variant="secondary" icon={<Zap size={15} />} loading={runTest.isPending} onClick={() => runTest.mutate(undefined as never)}>
-              Test all keys
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" icon={<Zap size={15} />} loading={runTest.isPending} disabled={discoverModels.isPending} onClick={() => runTest.mutate(undefined as never)}>
+                Test all keys
+              </Button>
+              <Button variant="primary" icon={<Zap size={15} />} loading={discoverModels.isPending} disabled={runTest.isPending} onClick={() => discoverModels.mutate(undefined as never)}>
+                Find working models
+              </Button>
+            </div>
           )
         }
       >
@@ -295,10 +307,19 @@ export function AiTab() {
                     {provider.models.map((model) => (
                       <li key={model.model} className="flex items-start gap-2 text-xs">
                         {model.ok ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-ok" /> : <XCircle size={14} className="mt-0.5 shrink-0 text-danger" />}
-                        <span>
+                        <span className="flex-1">
                           <span className="font-mono">{model.model}</span>
                           {!model.ok && model.reason && <span className="block text-muted">{model.reason}</span>}
                         </span>
+                        {model.ok && admin && (
+                          <button
+                            type="button"
+                            onClick={() => saveProvider.mutate({ provider: provider.provider, model: model.model })}
+                            className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-brand hover:bg-brand-tint/40"
+                          >
+                            Use model
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>

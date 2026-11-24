@@ -125,6 +125,19 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     }),
   );
 
+  r.post(
+    '/ai/discover',
+    admin,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      const now = Date.now();
+      const recent = (aiTestHits.get(id) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= 3) throw badRequest('Wait a minute before scanning models again.');
+      aiTestHits.set(id, [...recent, now]);
+      res.json({ result: await svc.llm.discoverWorkingModels(id) });
+    }),
+  );
+
   /* ------------------------------- home overview ------------------------------- */
   r.get(
     '/overview',
