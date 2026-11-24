@@ -1,24 +1,29 @@
 import { newId } from '../../lib/crypto.ts';
+import { redactString } from '../../lib/logger.ts';
+import { parseJsonLoose } from '../../lib/rows.ts';
 import type { AiProviderConfig } from '../../config.ts';
 import type { Fetcher } from '../../lib/http.ts';
 import type { LlmMessage, LlmProvider, LlmRequest, LlmResponse, ToolCall } from './types.ts';
 import { LlmError } from './types.ts';
 
-function openAiMessages(system: string, messages: LlmMessage[]): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [{ role: 'system', content: system }];
+function openAiMessages(system: string, messages: LlmMessage[], extraSystemNote?: string): Record<string, unknown>[] {
+  const sysText = extraSystemNote && !system.toLowerCase().includes('json')
+    ? `${system}\n\n${extraSystemNote}`.trim()
+    : system;
+  const out: Record<string, unknown>[] = [{ role: 'system', content: sysText }];
   for (const message of messages) {
     if (message.role === 'user') {
       out.push({ role: 'user', content: message.text ?? '' });
     } else if (message.role === 'assistant') {
       out.push({
         role: 'assistant',
-        content: message.text ?? null,
+        content: message.text ?? '',
         ...(message.toolCalls?.length
           ? {
               tool_calls: message.toolCalls.map((call) => ({
                 id: call.id,
                 type: 'function',
-                function: { name: call.name, arguments: JSON.stringify(call.args) },
+                function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
               })),
             }
           : {}),
@@ -42,6 +47,12 @@ function contentText(value: unknown): string {
   }).join('');
 }
 
+function stripThinkBlocks(text: string): string {
+  if (!text.includes('<think>')) return text;
+  const stripped = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return stripped || text;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -53,11 +64,18 @@ function parseToolCalls(value: unknown): ToolCall[] {
     const fn = asRecord(call?.function);
     if (typeof fn?.name !== 'string') throw new LlmError('The AI provider returned a malformed tool call.', 'bad_request');
     let args: unknown = fn.arguments;
-    if (typeof args === 'string') {
+    if (args === undefined || args === null || (typeof args === 'string' && !args.trim())) {
+      args = {};
+    } else if (typeof args === 'string') {
+      const rawArgs = args;
       try {
-        args = JSON.parse(args);
+        args = JSON.parse(rawArgs);
       } catch {
-        throw new LlmError('The AI provider returned invalid JSON for a tool call.', 'bad_request');
+        try {
+          args = parseJsonLoose(rawArgs);
+        } catch {
+          throw new LlmError('The AI provider returned invalid JSON for a tool call.', 'bad_request');
+        }
       }
     }
     if (!args || typeof args !== 'object' || Array.isArray(args)) {
@@ -73,11 +91,26 @@ function nonnegativeNumber(value: unknown): number {
   return Number.isFinite(number) && number >= 0 ? number : 0;
 }
 
-function errorKind(status: number): LlmError['kind'] {
+function errorKind(status: number, detail = ''): LlmError['kind'] {
   if (status === 401 || status === 403) return 'auth';
-  if (status === 429) return 'rate_limit';
-  if (status >= 500 || status === 0) return 'unavailable';
+  if (status === 402 || status === 429) return 'rate_limit';
+  if (status >= 500 || status === 0 || status === 408) return 'unavailable';
+  if (/rate.?limit|quota|credit|insufficient.*balance|billing/i.test(detail)) return 'rate_limit';
   return 'bad_request';
+}
+
+function extractErrorDetail(raw: string, secret?: string): string {
+  let msg = '';
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const err = asRecord(parsed?.error);
+    const candidate = err?.message ?? parsed?.message ?? parsed?.detail;
+    if (typeof candidate === 'string') msg = candidate;
+  } catch {
+    msg = raw;
+  }
+  const clean = redactString(msg.replace(/\s+/g, ' ').trim()).slice(0, 220);
+  return secret ? clean.split(secret).join('[REDACTED]') : clean;
 }
 
 export class OpenAiCompatibleProvider implements LlmProvider {
@@ -91,10 +124,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.name = provider.id;
   }
 
-  async generate(req: LlmRequest, timeoutMs = 120_000): Promise<LlmResponse> {
+  private buildBody(req: LlmRequest, model: string, opts: { includeResponseFormat: boolean; includeParallelToolCalls: boolean }): Record<string, unknown> {
+    const extraSystemNote = !opts.includeResponseFormat && req.json ? 'Respond with valid JSON only.' : undefined;
     const body: Record<string, unknown> = {
-      model: this.provider.model,
-      messages: openAiMessages(req.system, req.messages),
+      model,
+      messages: openAiMessages(req.system, req.messages, extraSystemNote),
       temperature: req.temperature ?? 0.4,
     };
     if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
@@ -104,14 +138,18 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         function: { name: tool.name, description: tool.description, parameters: tool.parameters },
       }));
       body.tool_choice = 'auto';
-      if (this.provider.id === 'nvidia') body.parallel_tool_calls = false;
-    } else if (req.json) {
+      if (opts.includeParallelToolCalls && this.provider.id === 'nvidia') {
+        body.parallel_tool_calls = false;
+      }
+    } else if (req.json && opts.includeResponseFormat) {
       body.response_format = { type: 'json_object' };
     }
+    return body;
+  }
 
-    let response: Response;
+  private async postChat(body: Record<string, unknown>, timeoutMs: number): Promise<Response> {
     try {
-      response = await this.fetcher(`${this.provider.baseUrl}/chat/completions`, {
+      return await this.fetcher(`${this.provider.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${this.provider.apiKey}`,
@@ -124,9 +162,23 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     } catch {
       throw new LlmError(`${this.provider.name} could not be reached.`, 'unavailable');
     }
+  }
+
+  async generate(req: LlmRequest, timeoutMs = 120_000): Promise<LlmResponse> {
+    const targetModel = req.model || this.provider.model;
+    let body = this.buildBody(req, targetModel, { includeResponseFormat: true, includeParallelToolCalls: true });
+    let response = await this.postChat(body, timeoutMs);
+
+    // Some models (notably on NVIDIA NIM, Cohere, Blaze, xKiro) reject response_format or parallel_tool_calls with 400/422.
+    if (!response.ok && (response.status === 400 || response.status === 422) && (body.response_format || body.parallel_tool_calls !== undefined)) {
+      body = this.buildBody(req, targetModel, { includeResponseFormat: false, includeParallelToolCalls: false });
+      response = await this.postChat(body, timeoutMs);
+    }
 
     if (!response.ok) {
-      const kind = errorKind(response.status);
+      const rawErr = await response.text().catch(() => '');
+      const detail = extractErrorDetail(rawErr, this.provider.apiKey);
+      const kind = errorKind(response.status, detail);
       const message =
         kind === 'auth'
           ? `${this.provider.name} rejected its API key or model access.`
@@ -134,7 +186,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             ? `${this.provider.name} rate limit or quota was reached.`
             : kind === 'unavailable'
               ? `${this.provider.name} is temporarily unavailable.`
-              : `${this.provider.name} rejected the AI request (HTTP ${response.status}).`;
+              : `${this.provider.name} rejected the AI request (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`;
       throw new LlmError(message, kind, response.status);
     }
 
@@ -148,7 +200,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const choices = Array.isArray(data.choices) ? data.choices : [];
     const choice = asRecord(choices[0]);
     const message = asRecord(choice?.message);
-    const text = contentText(message?.content);
+    const rawText = contentText(message?.content);
+    const text = stripThinkBlocks(rawText);
     const toolCalls = parseToolCalls(message?.tool_calls);
     if (!text.trim() && toolCalls.length === 0) {
       throw new LlmError(`${this.provider.name} returned an empty response.`, 'empty');
@@ -160,7 +213,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       text,
       toolCalls,
       usage: { tokensIn: nonnegativeNumber(usage?.prompt_tokens), tokensOut: nonnegativeNumber(usage?.completion_tokens) },
-      model: typeof data.model === 'string' ? data.model : this.provider.model,
+      model: typeof data.model === 'string' ? data.model : targetModel,
       provider: this.provider.id,
       ...(Number.isFinite(cost) && cost >= 0 ? { costUsd: cost } : {}),
       finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined,

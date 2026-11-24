@@ -17,6 +17,8 @@ export interface EngSession {
   stage: EngStage;
   turn: number;
   source: 'web' | 'vscode';
+  aiProvider?: string | null;
+  aiModel?: string | null;
   error: string | null;
   llmCalls: number;
   questions?: EngQuestion[];

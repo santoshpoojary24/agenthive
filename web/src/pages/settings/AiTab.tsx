@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, KeyRound, Trash2, XCircle, Zap } from 'lucide-react';
 import { useWs } from '../../lib/session';
 import { useAction, useWQuery } from '../../lib/query';
-import { Button, ErrorState, Field, Input, Loading, Notice, Radio, Select } from '../../ui/kit';
+import { Button, ErrorState, Field, Input, Loading, Notice, Radio } from '../../ui/kit';
+import { AiModelPicker } from '../../ui/AiModelPicker';
 import { useConfirm } from '../../ui/overlay';
 import { Card, ReadOnlyNotice } from './shared';
 
@@ -75,8 +76,12 @@ export function AiTab() {
   const [key, setKey] = useState('');
   const [tier, setTier] = useState(ws.aiTier);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(ws.aiProvider);
+  const [selectedModel, setSelectedModel] = useState<string | null>(ws.aiModel);
   const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin });
-  useEffect(() => setSelectedProvider(ws.aiProvider), [ws.aiProvider]);
+  useEffect(() => {
+    setSelectedProvider(ws.aiProvider);
+    setSelectedModel(ws.aiModel);
+  }, [ws.aiProvider, ws.aiModel]);
 
   const saveKey = useAction((k: string | null) => api.put('/ai-key', { key: k }), {
     success: (_r, k) => (k ? 'Key checked and saved. Your team can now reply.' : 'Your key was removed.'),
@@ -89,21 +94,26 @@ export function AiTab() {
     (nextTier: 'smart' | 'balanced' | 'economy') => api.patch('/', { aiTier: nextTier }),
     {
       success: 'Saved.',
-      invalidate: ['/ai/providers'],
+      invalidate: ['/ai/providers', '/ai/models'],
       onSuccess: (_result, nextTier) => {
         setTier(nextTier);
         refresh();
       },
     },
   );
-  const saveProvider = useAction((provider: string | null) => api.put('/ai/provider', { provider }), {
-    success: 'Provider preference saved.',
-    invalidate: ['/ai/providers'],
-    onSuccess: (_r, provider) => {
-      setSelectedProvider(provider);
-      refresh();
+  const saveProvider = useAction(
+    ({ provider, model }: { provider: string | null; model: string | null }) =>
+      api.put('/ai/provider', { provider, model: provider ? model?.trim() || null : null }),
+    {
+      success: 'Provider & model preference saved.',
+      invalidate: ['/ai/providers', '/ai/models'],
+      onSuccess: (_r, vars) => {
+        setSelectedProvider(vars.provider);
+        setSelectedModel(vars.provider ? vars.model?.trim() || null : null);
+        refresh();
+      },
     },
-  });
+  );
   const [test, setTest] = useState<AiKeyTestResult | null>(null);
   const runTest = useAction(() => api.post<{ result: AiKeyTestResult }>('/ai/test'), { onSuccess: (r) => setTest(r.result) });
 
@@ -143,27 +153,27 @@ export function AiTab() {
               AgentHive tracks tokens used by this workspace. Remaining quota is shown only when the provider exposes a readable quota API; check each provider dashboard for account-wide billing and usage.
             </Notice>
             {admin && (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <Field label="Preferred provider" hint="If unavailable, AgentHive continues through the server fallback order.">
-                  <Select
-                    className="w-full sm:min-w-[17rem]"
-                    value={selectedProvider ?? ''}
-                    onChange={(e) => setSelectedProvider(e.target.value || null)}
-                    aria-label="Preferred provider"
-                  >
-                    <option value="">Automatic (server order)</option>
-                    {providerStatus.data!.providers.filter((provider) => provider.configured).map((provider) => (
-                      <option key={provider.id} value={provider.id}>{provider.name}</option>
-                    ))}
-                  </Select>
-                </Field>
+              <div className="space-y-3">
+                <AiModelPicker
+                  provider={selectedProvider ?? ''}
+                  model={selectedModel ?? ''}
+                  autoLabel="Automatic (server order)"
+                  providerLabel="Preferred provider"
+                  modelLabel="Preferred model"
+                  providerHint="If unavailable or rate-limited, AgentHive falls back through the server order."
+                  modelHint="Pick any model from the provider API, or leave on Provider default."
+                  onChange={({ provider, model }) => {
+                    setSelectedProvider(provider || null);
+                    setSelectedModel(provider ? model || null : null);
+                  }}
+                />
                 <Button
                   variant="primary"
                   loading={saveProvider.isPending}
-                  disabled={selectedProvider === ws.aiProvider}
-                  onClick={() => saveProvider.mutate(selectedProvider)}
+                  disabled={selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null)}
+                  onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}
                 >
-                  Save provider
+                  Save preference
                 </Button>
               </div>
             )}

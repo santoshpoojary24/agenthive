@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
 import { statusLabel, type EngSession } from '../lib/engineer';
-import { Button, ErrorState, IconButton, Loading, Notice, Pill } from '../ui/kit';
+import { Button, ErrorState, IconButton, Loading, Notice } from '../ui/kit';
 import { Sheet, useConfirm } from '../ui/overlay';
 import { useToast } from '../ui/toast';
 import { Composer } from './assistant/Chat';
@@ -17,43 +17,7 @@ import { EditorsPanel } from './engineer/Editors';
 import { Thread } from './engineer/Thread';
 import { ROLE_COLOR } from './engineer/Blocks';
 import { StaffBadge } from '../ui/badge';
-
-const AI_PROVIDERS = [
-  { id: '', label: 'Auto (workspace)' },
-  { id: 'nvidia', label: 'NVIDIA NIM' },
-  { id: 'google', label: 'Google Gemini' },
-  { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'cohere', label: 'Cohere' },
-  { id: 'requesty', label: 'Requesty' },
-  { id: 'agnes', label: 'Agnes AI' },
-  { id: 'blaze', label: 'BlazeAPI' },
-  { id: 'xkiro', label: 'xKiro' },
-] as const;
-
-function ProviderPicker() {
-  const { api, can } = useWs();
-  const status = useWQuery<{ preferredProvider: string | null }>('/ai/providers');
-  const current = status.data?.preferredProvider ?? '';
-  const [saving, setSaving] = useState(false);
-  const setProvider = async (id: string) => {
-    setSaving(true);
-    try { await api.put('/ai/provider', { provider: id || null }); } finally { setSaving(false); }
-  };
-  if (!can('admin') || status.isLoading) return null;
-  return (
-    <select
-      value={current}
-      onChange={(e) => void setProvider(e.target.value)}
-      disabled={saving}
-      className="rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
-      title="AI provider for this workspace"
-    >
-      {AI_PROVIDERS.map((p) => (
-        <option key={p.id} value={p.id}>{p.label}</option>
-      ))}
-    </select>
-  );
-}
+import { AiModelPicker } from '../ui/AiModelPicker';
 
 const EXAMPLES = [
   'A TypeScript function that turns any text into a URL slug, with tests',
@@ -183,13 +147,25 @@ function Start({ onSend, busy, aiReady }: { onSend: (t: string) => void; busy: b
 /** The AI Engineer: say what to build, answer its questions, and get reviewed code. The same chats appear in VS Code. */
 export default function Engineer() {
   const { sid } = useParams();
-  const { api, can, ws, to } = useWs();
+  const { api, can, ws, wid, to, refresh } = useWs();
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const [search, setSearch] = useSearchParams();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [draftAi, setDraftAi] = useState<{ provider: string; model: string }>({
+    provider: ws.aiProvider ?? '',
+    model: ws.aiModel ?? '',
+  });
+  useEffect(() => {
+    setDraftAi({ provider: ws.aiProvider ?? '', model: ws.aiModel ?? '' });
+  }, [ws.aiProvider, ws.aiModel]);
+  const sessionsQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', { enabled: can('member') });
+  const activeSession = sid ? sessionsQ.data?.sessions.find((s) => s.id === sid) : undefined;
+  const activeProvider = activeSession ? (activeSession.aiProvider ?? '') : draftAi.provider;
+  const activeModel = activeSession ? (activeSession.aiModel ?? '') : draftAi.model;
+
   const editorsOpen = search.get('editors') === '1';
   const setEditors = (on: boolean) => {
     const next = new URLSearchParams(search);
@@ -199,10 +175,37 @@ export default function Engineer() {
   };
   const aiReady = ws.aiKeySource !== 'none';
 
+  const updateAiChoice = async (next: { provider: string; model: string }) => {
+    try {
+      if (sid && activeSession && (activeSession.mine || can('admin'))) {
+        await api.patch(`/engineer/sessions/${sid}`, {
+          aiProvider: next.provider || null,
+          aiModel: next.provider ? next.model.trim() || null : null,
+        });
+        await qc.invalidateQueries({ queryKey: ['w', wid, '/engineer/sessions'] });
+      } else {
+        setDraftAi(next);
+        if (can('admin')) {
+          await api.put('/ai/provider', { provider: next.provider || null, model: next.provider ? next.model.trim() || null : null });
+          void qc.invalidateQueries({ queryKey: ['w', wid, '/ai/providers'] });
+          void qc.invalidateQueries({ queryKey: ['w', wid, '/ai/models'] });
+          refresh();
+        }
+      }
+    } catch (e) {
+      toast.show(errorText(e), 'error');
+    }
+  };
+
   const create = async (prompt: string) => {
     setCreating(true);
     try {
-      const out = await api.post<{ session: EngSession }>('/engineer/sessions', { prompt, source: 'web' });
+      const out = await api.post<{ session: EngSession }>('/engineer/sessions', {
+        prompt,
+        source: 'web',
+        aiProvider: draftAi.provider || null,
+        aiModel: draftAi.provider ? draftAi.model.trim() || null : null,
+      });
       await qc.invalidateQueries({ queryKey: ['w'], predicate: (x) => String(x.queryKey[2]).startsWith('/engineer') });
       nav(to(`engineer/${out.session.id}`));
     } catch (e) {
@@ -235,12 +238,19 @@ export default function Engineer() {
         <HistoryList activeId={sid} onPick={pick} onNew={newChat} />
       </aside>
       <section className="flex min-w-0 flex-1 flex-col" aria-label="AI Engineer">
-        <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
+        <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
           <Code2 size={18} className="text-brand" aria-hidden />
           <h1 className="whitespace-nowrap font-display text-base font-semibold">AI Engineer</h1>
-          <span className="hidden sm:inline-flex">
-            <ProviderPicker />
-          </span>
+          <div className="ml-1">
+            <AiModelPicker
+              compact
+              provider={activeProvider}
+              model={activeModel}
+              disabled={Boolean(activeSession && !activeSession.mine && !can('admin'))}
+              autoLabel="Auto (fallback)"
+              onChange={(next) => void updateAiChoice(next)}
+            />
+          </div>
           <div className="ml-auto flex items-center gap-1.5">
             <Button size="sm" icon={<Terminal size={15} />} onClick={() => setEditors(true)}>
               VS Code

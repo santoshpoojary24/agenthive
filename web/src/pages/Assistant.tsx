@@ -15,40 +15,7 @@ import { iconFor } from './automations/shared';
 import { Markdown } from './assistant/Markdown';
 import { AssistantBubble, Composer, isWorking, type ConversationData, type Status } from './assistant/Chat';
 import { ArtSpark } from '../ui/art';
-
-const AI_PROVIDERS = [
-  { id: '', label: 'Auto (workspace)' },
-  { id: 'nvidia', label: 'NVIDIA NIM' },
-  { id: 'google', label: 'Google Gemini' },
-  { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'cohere', label: 'Cohere' },
-  { id: 'requesty', label: 'Requesty' },
-  { id: 'agnes', label: 'Agnes AI' },
-  { id: 'blaze', label: 'BlazeAPI' },
-  { id: 'xkiro', label: 'xKiro' },
-] as const;
-
-function ProviderPicker() {
-  const { api, can } = useWs();
-  const status = useWQuery<{ preferredProvider: string | null }>('/ai/providers');
-  const current = status.data?.preferredProvider ?? '';
-  const setProvider = useAction((id: string) => api.put('/ai/provider', { provider: id || null }), {
-    invalidate: ['/ai/providers'],
-  });
-  if (!can('admin') || status.isLoading) return null;
-  return (
-    <select
-      value={current}
-      onChange={(e) => setProvider.mutate(e.target.value)}
-      className="rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
-      title="AI provider for this workspace"
-    >
-      {AI_PROVIDERS.map((p) => (
-        <option key={p.id} value={p.id}>{p.label}</option>
-      ))}
-    </select>
-  );
-}
+import { AiModelPicker } from '../ui/AiModelPicker';
 
 /* ---------------------------------------------------------- history list */
 function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (id: string) => void; onNew: () => void }) {
@@ -204,7 +171,7 @@ function Start({ status, onSend, busy }: { status?: Status; onSend: (t: string) 
 
 /* -------------------------------------------------------------------- page */
 export default function Assistant() {
-  const { api, to, wid, can } = useWs();
+  const { api, to, wid, can, ws, refresh } = useWs();
   const { cid } = useParams();
   const nav = useNavigate();
   const [search] = useSearchParams();
@@ -212,6 +179,13 @@ export default function Assistant() {
   const toast = useToast();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [draftAi, setDraftAi] = useState<{ provider: string; model: string }>({
+    provider: ws.aiProvider ?? '',
+    model: ws.aiModel ?? '',
+  });
+  useEffect(() => {
+    setDraftAi({ provider: ws.aiProvider ?? '', model: ws.aiModel ?? '' });
+  }, [ws.aiProvider, ws.aiModel]);
   const status = useWQuery<Status>('/assistant/status');
   const path = cid ? `/assistant/conversations/${cid}` : '';
   const conv = useWQuery<ConversationData>(path, {
@@ -225,14 +199,46 @@ export default function Assistant() {
     void qc.invalidateQueries({ queryKey: ['w', wid, '/assistant/conversations'], exact: true });
   };
 
+  const activeProvider = cid && conv.data ? (conv.data.conversation.aiProvider ?? '') : draftAi.provider;
+  const activeModel = cid && conv.data ? (conv.data.conversation.aiModel ?? '') : draftAi.model;
+
+  const updateAiChoice = async (next: { provider: string; model: string }) => {
+    try {
+      if (cid && conv.data) {
+        const res = await api.patch<{ conversation: AssistantConversationSummary }>(`/assistant/conversations/${cid}`, {
+          aiProvider: next.provider || null,
+          aiModel: next.provider ? next.model.trim() || null : null,
+        });
+        setConversation(cid, { ...conv.data, conversation: res.conversation });
+      } else {
+        setDraftAi(next);
+        if (can('admin')) {
+          await api.put('/ai/provider', { provider: next.provider || null, model: next.provider ? next.model.trim() || null : null });
+          void qc.invalidateQueries({ queryKey: ['w', wid, '/ai/providers'] });
+          void qc.invalidateQueries({ queryKey: ['w', wid, '/ai/models'] });
+          refresh();
+        }
+      }
+    } catch (e) {
+      toast.show(errorText(e), 'error');
+    }
+  };
+
   /** Create a conversation if needed, post the question, and show the answer as it is built. */
   const send = useCallback(
     async (text: string, opts: { automationId?: string } = {}) => {
       setStarting(true);
       try {
         let id = cid;
+        const aiPayload = {
+          aiProvider: draftAi.provider || null,
+          aiModel: draftAi.provider ? draftAi.model.trim() || null : null,
+        };
         if (!id) {
-          const created = await api.post<{ conversation: AssistantConversationSummary }>('/assistant/conversations', opts.automationId ? { automationId: opts.automationId } : {});
+          const created = await api.post<{ conversation: AssistantConversationSummary }>('/assistant/conversations', {
+            ...(opts.automationId ? { automationId: opts.automationId } : {}),
+            ...aiPayload,
+          });
           id = created.conversation.id;
           nav(to(`assistant/${id}`), { replace: true });
         }
@@ -245,7 +251,7 @@ export default function Assistant() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cid, api, wid],
+    [cid, api, wid, draftAi],
   );
 
   // Arriving from "Ask the Assistant" on an automation or a failed run: open a conversation about it, optionally with a first question.
@@ -308,10 +314,20 @@ export default function Assistant() {
         {can('admin') && <HistoryList activeId={cid} onPick={pick} onNew={newChat} />}
       </aside>
       <section className="flex min-w-0 flex-1 flex-col" aria-label="Assistant">
-        <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
+        <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
           <Wand2 size={18} className="text-brand" aria-hidden />
           <h2 className="font-display text-base font-semibold">Assistant</h2>
-          <div className="ml-2 hidden lg:block"><ProviderPicker /></div>
+          {can('admin') && (
+            <div className="ml-1">
+              <AiModelPicker
+                compact
+                provider={activeProvider}
+                model={activeModel}
+                autoLabel="Auto (fallback)"
+                onChange={(next) => void updateAiChoice(next)}
+              />
+            </div>
+          )}
           <div className="ml-auto flex items-center gap-1.5 lg:hidden">
             <Button size="sm" icon={<History size={15} />} onClick={() => setHistoryOpen(true)}>
               Chat history

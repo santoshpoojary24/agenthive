@@ -13,7 +13,8 @@ const Context = z
     note: z.string().max(500).optional(),
   })
   .optional();
-const Create = z.object({ prompt: z.string().min(3).max(8000), title: z.string().max(100).optional(), source: z.enum(['web', 'vscode']).optional(), context: Context });
+const AiProvider = z.enum(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
+const Create = z.object({ prompt: z.string().min(3).max(8000), title: z.string().max(100).optional(), source: z.enum(['web', 'vscode']).optional(), context: Context, aiProvider: AiProvider.nullable().optional(), aiModel: z.string().trim().max(160).nullable().optional() });
 const Answers = z.object({ answers: z.array(z.object({ id: z.string().max(40), answer: z.string().max(1000) })).max(8) });
 const Message = z.object({ text: z.string().min(2).max(8000) });
 const Poll = z.object({ after: z.coerce.number().int().min(0).default(0), wait: z.coerce.number().int().min(0).max(30).default(0) });
@@ -39,6 +40,10 @@ export function engineerRoutes(svc: Services, mw: ReturnType<typeof createAuthMi
   });
 
   r.get('/engineer/sessions/:id', member, (req, res) => res.json(svc.engineer.get(req.ws!.id, String(req.params.id), req.user!.id)));
+  r.patch('/engineer/sessions/:id', member, (req, res) => {
+    const b = parse(z.object({ aiProvider: AiProvider.nullable().optional(), aiModel: z.string().trim().max(160).nullable().optional() }), req.body ?? {});
+    res.json({ session: svc.engineer.setAiModel(req.ws!.id, String(req.params.id), actor(req), b) });
+  });
 
   r.get(
     '/engineer/sessions/:id/events',

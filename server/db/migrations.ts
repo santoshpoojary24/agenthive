@@ -944,4 +944,15 @@ ALTER TABLE usage_ledger ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE agents ADD COLUMN ai_provider TEXT NULL;
 `,
   },
+  {
+    id: 18,
+    name: 'ai_model_selection',
+    sql: `
+ALTER TABLE agents ADD COLUMN ai_model TEXT NULL;
+ALTER TABLE assistant_conversations ADD COLUMN ai_provider TEXT NULL;
+ALTER TABLE assistant_conversations ADD COLUMN ai_model TEXT NULL;
+ALTER TABLE engineer_sessions ADD COLUMN ai_provider TEXT NULL;
+ALTER TABLE engineer_sessions ADD COLUMN ai_model TEXT NULL;
+`,
+  },
 ];

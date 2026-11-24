@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AiProviderConfig } from '../../server/config.ts';
+import { parseJsonLoose } from '../../server/lib/rows.ts';
+import { discoverRemoteModels } from '../../server/services/llm/models.ts';
 import { OpenAiCompatibleProvider } from '../../server/services/llm/openai-compatible.ts';
 import { LlmError } from '../../server/services/llm/types.ts';
 
@@ -69,5 +71,69 @@ describe('OpenAI-compatible AI providers', () => {
       () => provider.generate({ system: '', messages: [], tier: 'balanced' }),
       (error: unknown) => error instanceof LlmError && error.kind === 'auth' && !error.message.includes(key),
     );
+  });
+
+  it('uses explicit req.model override and retries 400/422 without response_format', async () => {
+    const bodies: Record<string, any>[] = [];
+    const provider = new OpenAiCompatibleProvider(config('nvidia'), async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (body.response_format) {
+        return new Response(JSON.stringify({ error: { message: 'response_format unsupported' } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({
+        model: body.model,
+        choices: [{ message: { content: '<think>reasoning {"ignored":true}</think>\n{"ok":true}' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }), { status: 200 });
+    });
+
+    const result = await provider.generate({
+      system: 'Output json',
+      messages: [{ role: 'user', text: 'hi' }],
+      tier: 'balanced',
+      model: 'meta/llama-3.3-70b-instruct',
+      json: {},
+    });
+
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[0]?.model, 'meta/llama-3.3-70b-instruct');
+    assert.equal(bodies[1]?.response_format, undefined);
+    assert.equal(result.model, 'meta/llama-3.3-70b-instruct');
+    assert.deepEqual(parseJsonLoose(result.text), { ok: true });
+  });
+
+  it('treats HTTP 402 as rate_limit and parses empty tool arguments safely', async () => {
+    const provider402 = new OpenAiCompatibleProvider(config('openrouter'), async () => new Response(JSON.stringify({ error: { message: 'insufficient credits' } }), { status: 402 }));
+    await assert.rejects(
+      () => provider402.generate({ system: '', messages: [], tier: 'balanced' }),
+      (error: unknown) => error instanceof LlmError && error.kind === 'rate_limit',
+    );
+
+    const providerEmptyArgs = new OpenAiCompatibleProvider(config('nvidia'), async () => new Response(JSON.stringify({
+      model: 'meta/llama-3.3-70b-instruct',
+      choices: [{ message: { content: '', tool_calls: [{ id: 'c1', function: { name: 'ping', arguments: '' } }] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 5, completion_tokens: 2 },
+    }), { status: 200 }));
+    const res = await providerEmptyArgs.generate({ system: '', messages: [], tier: 'balanced' });
+    assert.deepEqual(res.toolCalls, [{ id: 'c1', name: 'ping', args: {} }]);
+  });
+
+  it('discovers models from OpenAI-compatible /models endpoint and merges curated NVIDIA models', async () => {
+    const models = await discoverRemoteModels(config('nvidia'), async (url) => {
+      assert.ok(String(url).endsWith('/models'));
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'nvidia/llama-3.1-nemotron-ultra-253b-v1' },
+          { id: 'nvidia/nv-embedqa-e5-v5' }, // embedding filtered out
+          { id: 'meta/llama-3.3-70b-instruct' },
+        ],
+      }), { status: 200 });
+    });
+
+    assert.ok(models.includes('nvidia/llama-3.1-nemotron-ultra-253b-v1'));
+    assert.ok(models.includes('meta/llama-3.3-70b-instruct'));
+    assert.ok(models.includes('nvidia/nemotron-3-ultra-550b-a55b'));
+    assert.ok(!models.includes('nvidia/nv-embedqa-e5-v5'));
   });
 });

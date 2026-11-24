@@ -29,6 +29,8 @@ export interface LlmRequest {
   messages: LlmMessage[];
   tools?: ToolDecl[];
   tier: Tier;
+  /** Optional explicit model ID override for the target provider. */
+  model?: string;
   /** Ask for a JSON response (not combined with tools). */
   json?: { schema?: Record<string, unknown> };
   temperature?: number;

@@ -290,3 +290,123 @@ describe('AI provider fallback', () => {
     assert.equal(requestedModels.at(-1), 'cohere-test-smart');
   });
 });
+
+describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', () => {
+  it('discovers models, routes per-surface/per-agent models, and falls back on 404/empty/402 errors', async () => {
+    const calls: { url: string; model?: string }[] = [];
+    const h = await createHarness({
+      realProviders: true,
+      fetcher: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/models')) {
+          if (url.includes('nvidia.com')) {
+            return new Response(JSON.stringify({
+              data: [
+                { id: 'nvidia/nemotron-3-ultra-550b-a55b' },
+                { id: 'meta/llama-3.3-70b-instruct' },
+                { id: 'deepseek-ai/deepseek-r1' },
+              ],
+            }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        }
+        if (url.endsWith('/chat/completions')) {
+          const body = JSON.parse(String(init?.body));
+          calls.push({ url, model: body.model });
+          if (body.model === 'broken-model-404') {
+            return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+          }
+          return new Response(JSON.stringify({
+            model: body.model,
+            choices: [{ message: { content: 'Answered with selected model.' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 5, completion_tokens: 4 },
+          }), { status: 200 });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      },
+      overrides: {
+        aiProviders: {
+          order: ['nvidia', 'openrouter', 'google'],
+          providers: [
+            provider('nvidia', 'nvidia-secret-for-test'),
+            provider('openrouter', 'openrouter-secret-for-test'),
+            provider('google', 'google-secret-for-test'),
+          ],
+        },
+      },
+    });
+    try {
+      const { client, w, wid } = await h.workspace();
+
+      // 1. Catalog discovers live NVIDIA models
+      const catalog = await client.get(w('/ai/models'));
+      assert.equal(catalog.status, 200);
+      const nvidia = catalog.body.providers.find((p: any) => p.id === 'nvidia');
+      assert.ok(nvidia.models.includes('meta/llama-3.3-70b-instruct'));
+      assert.ok(nvidia.models.includes('deepseek-ai/deepseek-r1'));
+
+      // 2. Agent assigned to a specific NVIDIA model uses that exact model (not Nemotron)
+      const createdAgent = await client.post(w('/agents'), {
+        name: 'Maya',
+        title: 'Support',
+        aiProvider: 'nvidia',
+        aiModel: 'meta/llama-3.3-70b-instruct',
+      });
+      assert.equal(createdAgent.status, 201, JSON.stringify(createdAgent.body));
+      assert.equal(createdAgent.body.agent.aiProvider, 'nvidia');
+      assert.equal(createdAgent.body.agent.aiModel, 'meta/llama-3.3-70b-instruct');
+
+      const chat = await client.post(w(`/agents/${createdAgent.body.agent.id}/chat`), { text: 'Hello' });
+      assert.equal(chat.status, 200);
+      assert.equal(calls.at(-1)?.model, 'meta/llama-3.3-70b-instruct');
+
+      // 3. Auto-fallback when chosen model/provider fails (e.g. 404) -> falls back to openrouter
+      const patchedAgent = await client.patch(w(`/agents/${createdAgent.body.agent.id}`), {
+        aiProvider: 'nvidia',
+        aiModel: 'broken-model-404',
+      });
+      assert.equal(patchedAgent.status, 200);
+      const fallbackRes = await h.svc.llm.generate(
+        { workspaceId: wid, purpose: 'fallback-404-test', preferredProvider: 'nvidia', preferredModel: 'broken-model-404' },
+        { system: 'Hi', messages: [{ role: 'user', text: 'hi' }], tier: 'balanced' },
+      );
+      assert.equal(fallbackRes.provider, 'openrouter');
+
+      // 4. Assistant conversation stores per-conversation aiProvider & aiModel
+      const conv = await client.post(w('/assistant/conversations'), {
+        aiProvider: 'nvidia',
+        aiModel: 'deepseek-ai/deepseek-r1',
+      });
+      assert.equal(conv.status, 201);
+      assert.equal(conv.body.conversation.aiProvider, 'nvidia');
+      assert.equal(conv.body.conversation.aiModel, 'deepseek-ai/deepseek-r1');
+
+      const convPatch = await client.patch(w(`/assistant/conversations/${conv.body.conversation.id}`), {
+        aiProvider: 'openrouter',
+        aiModel: 'openrouter/auto',
+      });
+      assert.equal(convPatch.status, 200);
+      assert.equal(convPatch.body.conversation.aiProvider, 'openrouter');
+      assert.equal(convPatch.body.conversation.aiModel, 'openrouter/auto');
+
+      // 5. AI Engineer session stores per-session aiProvider & aiModel
+      const eng = await client.post(w('/engineer/sessions'), {
+        prompt: 'Build a hello world CLI in TypeScript',
+        aiProvider: 'nvidia',
+        aiModel: 'meta/llama-3.3-70b-instruct',
+      });
+      assert.equal(eng.status, 201);
+      assert.equal(eng.body.session.aiProvider, 'nvidia');
+      assert.equal(eng.body.session.aiModel, 'meta/llama-3.3-70b-instruct');
+
+      const engPatch = await client.patch(w(`/engineer/sessions/${eng.body.session.id}`), {
+        aiProvider: 'nvidia',
+        aiModel: 'deepseek-ai/deepseek-r1',
+      });
+      assert.equal(engPatch.status, 200);
+      assert.equal(engPatch.body.session.aiModel, 'deepseek-ai/deepseek-r1');
+    } finally {
+      await h.close();
+    }
+  });
+});

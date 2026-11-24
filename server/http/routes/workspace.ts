@@ -93,12 +93,20 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     }),
   );
 
+  r.get(
+    '/ai/models',
+    viewer,
+    h(async (req, res) => {
+      res.json(await svc.llm.modelCatalog(req.ws!.id));
+    }),
+  );
+
   r.put(
     '/ai/provider',
     admin,
     h(async (req, res) => {
-      const b = parse(z.object({ provider: AiProvider.nullable() }), req.body);
-      res.json({ workspace: svc.workspaces.setAiProvider(req.ws!.id, b.provider, actorOf(req)) });
+      const b = parse(z.object({ provider: AiProvider.nullable(), model: z.string().trim().max(160).nullable().optional() }), req.body);
+      res.json({ workspace: svc.workspaces.setAiProvider(req.ws!.id, b.provider, actorOf(req), b.model) });
     }),
   );
 

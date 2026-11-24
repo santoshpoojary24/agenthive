@@ -18,6 +18,7 @@ export interface Workspace {
   timezone: string;
   aiTier: 'smart' | 'balanced' | 'economy';
   aiProvider: string | null;
+  aiModel: string | null;
   monthlyBudgetUsd: number;
   paused: boolean;
   ownGeminiKey: boolean;
@@ -40,6 +41,7 @@ export interface Agent {
   language: string;
   tier: 'smart' | 'balanced' | 'economy' | null;
   aiProvider: string | null;
+  aiModel: string | null;
   avatarColor: string;
   status: 'active' | 'paused';
   autonomy: 'ask' | 'auto';
@@ -445,6 +447,8 @@ export interface AssistantConversationSummary {
   id: string;
   title: string;
   contextAutomationId: string | null;
+  aiProvider?: string | null;
+  aiModel?: string | null;
   createdAt: string;
   updatedAt: string;
 }

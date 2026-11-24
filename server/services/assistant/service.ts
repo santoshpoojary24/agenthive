@@ -59,6 +59,8 @@ interface ConversationRow {
   user_id: string;
   title: string;
   context_automation_id: string | null;
+  ai_provider: string | null;
+  ai_model: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -159,7 +161,7 @@ export class AssistantService {
   listConversations(workspaceId: string, userId: string) {
     return this.d.db
       .all<ConversationRow>('SELECT * FROM assistant_conversations WHERE workspace_id = ? AND user_id = ? ORDER BY updated_at DESC LIMIT 100', workspaceId, userId)
-      .map((c) => ({ id: c.id, title: c.title, contextAutomationId: c.context_automation_id, createdAt: c.created_at, updatedAt: c.updated_at }));
+      .map((c) => ({ id: c.id, title: c.title, contextAutomationId: c.context_automation_id, aiProvider: c.ai_provider ?? null, aiModel: c.ai_model ?? null, createdAt: c.created_at, updatedAt: c.updated_at }));
   }
 
   private conversation(workspaceId: string, userId: string, id: string): ConversationRow {
@@ -184,7 +186,7 @@ export class AssistantService {
     const c = this.conversation(workspaceId, userId, id);
     this.failStuck(c.id);
     const messages = this.d.db.all<MessageRow>('SELECT * FROM assistant_messages WHERE conversation_id = ? ORDER BY created_at, rowid', c.id).map((m) => this.view(m));
-    return { conversation: { id: c.id, title: c.title, contextAutomationId: c.context_automation_id, createdAt: c.created_at, updatedAt: c.updated_at }, messages };
+    return { conversation: { id: c.id, title: c.title, contextAutomationId: c.context_automation_id, aiProvider: c.ai_provider ?? null, aiModel: c.ai_model ?? null, createdAt: c.created_at, updatedAt: c.updated_at }, messages };
   }
 
   /** A reply that has been "working" for minutes means the server restarted mid-answer. Say so instead of spinning forever. */
@@ -203,12 +205,35 @@ export class AssistantService {
 
   /* --------------------------------- writes --------------------------------- */
 
-  createConversation(workspaceId: string, userId: string, opts: { automationId?: string; title?: string } = {}) {
+  createConversation(workspaceId: string, userId: string, opts: { automationId?: string; title?: string; aiProvider?: string | null; aiModel?: string | null } = {}) {
     if (opts.automationId) this.d.automations.row(workspaceId, opts.automationId); // must exist in this workspace
     const id = newId('asc');
     const now = nowIso();
-    this.d.db.run('INSERT INTO assistant_conversations (id, workspace_id, user_id, title, context_automation_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', id, workspaceId, userId, (opts.title || 'New conversation').slice(0, 80), opts.automationId ?? null, now, now);
+    const aiProvider = opts.aiProvider?.trim() || null;
+    const aiModel = aiProvider ? opts.aiModel?.trim() || null : opts.aiModel?.trim() || null;
+    this.d.db.run(
+      'INSERT INTO assistant_conversations (id, workspace_id, user_id, title, context_automation_id, ai_provider, ai_model, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      id,
+      workspaceId,
+      userId,
+      (opts.title || 'New conversation').slice(0, 80),
+      opts.automationId ?? null,
+      aiProvider,
+      aiModel,
+      now,
+      now,
+    );
     return this.getConversation(workspaceId, userId, id).conversation;
+  }
+
+  setAiModel(workspaceId: string, userId: string, id: string, patch: { aiProvider?: string | null; aiModel?: string | null }) {
+    const c = this.conversation(workspaceId, userId, id);
+    const nextProvider = patch.aiProvider === undefined ? c.ai_provider : (patch.aiProvider?.trim() || null);
+    const nextModel = patch.aiModel !== undefined
+      ? (patch.aiModel?.trim() || null)
+      : (patch.aiProvider !== undefined && patch.aiProvider !== c.ai_provider ? null : c.ai_model);
+    this.d.db.run('UPDATE assistant_conversations SET ai_provider = ?, ai_model = ?, updated_at = ? WHERE id = ?', nextProvider, nextModel, nowIso(), c.id);
+    return this.getConversation(workspaceId, userId, c.id).conversation;
   }
 
   deleteConversation(workspaceId: string, userId: string, id: string) {
@@ -220,11 +245,15 @@ export class AssistantService {
    * Records the question and starts answering in the background. The page polls the conversation to show progress,
    * so a slow answer never ties up a request.
    */
-  send(workspaceId: string, user: { id: string; name?: string }, conversationId: string, rawText: string, actor: Actor) {
+  send(workspaceId: string, user: { id: string; name?: string }, conversationId: string, rawText: string, actor: Actor, modelOpts?: { aiProvider?: string | null; aiModel?: string | null }) {
     const text = String(rawText ?? '').trim();
     if (!text) throw badRequest('Write what you want to automate.');
     if (text.length > MAX_TEXT) throw badRequest(`Please keep it under ${MAX_TEXT} characters.`);
-    const conv = this.conversation(workspaceId, user.id, conversationId);
+    let conv = this.conversation(workspaceId, user.id, conversationId);
+    if (modelOpts && (modelOpts.aiProvider !== undefined || modelOpts.aiModel !== undefined)) {
+      this.setAiModel(workspaceId, user.id, conversationId, modelOpts);
+      conv = this.conversation(workspaceId, user.id, conversationId);
+    }
     if (!this.d.llm.isConfigured(workspaceId)) throw new AppError(503, 'ai_not_configured', 'The Assistant needs an AI key. Add your Gemini API key in Settings → AI, then ask again.');
     this.failStuck(conv.id);
     if (this.d.db.get(`SELECT 1 AS x FROM assistant_messages WHERE conversation_id = ? AND status = 'working'`, conv.id)) throw new AppError(409, 'conflict', 'The Assistant is still answering. Wait for it to finish.');
@@ -294,7 +323,7 @@ export class AssistantService {
       const tools = this.tools(workspaceId, actor, { begin, finish, addArtifact });
       const decls: ToolDecl[] = tools.map((t) => t.decl);
       const impl = new Map(tools.map((t) => [t.decl.name, t.run]));
-      const meta = { workspaceId, purpose: 'assistant' };
+      const meta = { workspaceId, purpose: 'assistant', preferredProvider: conv.ai_provider ?? undefined, preferredModel: conv.ai_model ?? undefined };
       // The workspace's own choice (Settings → AI). It used to be fixed to the biggest model, which free keys often cannot use at all.
       const tier = this.d.llm.defaultTier(workspaceId);
       const deadline = Date.now() + RUN_DEADLINE_MS;
@@ -343,11 +372,10 @@ export class AssistantService {
   private explain(e: unknown): string {
     if (e instanceof BudgetError) return e.scope === 'paused' ? 'Your AI team is paused, so the Assistant is paused too. Resume it from the top bar and ask again.' : 'Your monthly AI budget is used up. Raise it in Settings → AI budget, then ask again.';
     if (e instanceof LlmError) {
-      if (e.kind === 'auth') return 'Google rejected the Gemini API key. Check it in Settings → AI.';
-      // The provider already says which allowance ran out and what to do about it.
-      if (e.kind === 'rate_limit') return `${e.message} (Settings → AI → Test all keys shows which Gemini models your key can use.)`;
+      if (e.kind === 'auth') return `${e.message} Check your AI keys in Settings → AI.`;
+      if (e.kind === 'rate_limit') return `${e.message} Switch provider/model above or check Settings → AI → Test all keys.`;
       if (e.kind === 'blocked') return 'The AI declined to answer that. Try rewording it.';
-      return 'The AI service did not answer. Please try again in a moment.';
+      return e.message || 'The AI service did not answer. Please try again in a moment.';
     }
     if (e instanceof AppError) return e.message;
     this.d.log.error('assistant failed', { error: (e as Error)?.stack ?? String(e) });

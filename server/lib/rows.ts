@@ -10,7 +10,8 @@ export function camel<T extends Record<string, any>>(row: T): Record<string, any
 export const camelAll = <T extends Record<string, any>>(rows: T[]) => rows.map(camel);
 
 export function parseJsonLoose(text: string): unknown {
-  const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const withoutThink = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const t = withoutThink.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   try {
     return JSON.parse(t);
   } catch {

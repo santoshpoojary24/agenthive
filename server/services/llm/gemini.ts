@@ -130,7 +130,7 @@ export class GeminiProvider implements LlmProvider {
    * is skipped for a while, because each model has its own allowance and the next one may well have room.
    */
   async generate(req: LlmRequest): Promise<LlmResponse> {
-    const chain = [...new Set([this.models[req.tier], this.models.balanced, this.models.economy, ...this.fallbackModels])];
+    const chain = [...new Set([...(req.model ? [req.model] : []), this.models[req.tier], this.models.balanced, this.models.economy, ...this.fallbackModels])];
     const now = Date.now();
     const ready = chain.filter((m) => (this.cooling.get(m) ?? 0) <= now);
     // Everything is cooling down: try them all anyway, in case the key got quota since.

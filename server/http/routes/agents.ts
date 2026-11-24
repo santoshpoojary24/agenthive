@@ -18,6 +18,7 @@ const AgentBody = z.object({
   language: z.string().max(100).optional(),
   tier: Tier.nullable().optional(),
   aiProvider: z.enum(['google','agnes','blaze','cohere','nvidia','openrouter','requesty','xkiro']).nullable().optional(),
+  aiModel: z.string().trim().max(160).nullable().optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   status: z.enum(['active', 'paused']).optional(),
   autonomy: z.enum(['ask', 'auto']).optional(),

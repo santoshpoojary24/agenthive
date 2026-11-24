@@ -6,6 +6,7 @@ import type { Fetcher } from '../../lib/http.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
+import { discoverRemoteModels, staticModelsFor } from './models.ts';
 import { OpenAiCompatibleProvider } from './openai-compatible.ts';
 import { LlmError, type KeyDiagnosis, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type ProviderKeyDiagnosis, type Tier } from './types.ts';
 
@@ -18,16 +19,21 @@ export interface LlmMeta {
   runId?: string | null;
   purpose: string;
   preferredProvider?: string | null;
+  preferredModel?: string | null;
 }
 
 interface RoutedProvider {
   id: AiProviderId;
   config: AiProviderConfig;
   provider: LlmProvider;
+  modelOverride?: string;
 }
+
+const MODELS_CACHE_TTL_MS = 5 * 60_000;
 
 export class LlmGateway {
   private providers = new Map<string, LlmProvider>();
+  private modelCache = new Map<string, { at: number; models: string[] }>();
   private factory: LlmProviderFactory;
   private readonly injectedFactory: boolean;
 
@@ -93,21 +99,42 @@ export class LlmGateway {
     return p;
   }
 
-  private providerChain(workspaceId: string, tier: Tier = 'balanced', overrideProvider?: string | null): RoutedProvider[] {
+  private providerChain(
+    workspaceId: string,
+    tier: Tier = 'balanced',
+    overrideProvider?: string | null,
+    overrideModel?: string | null,
+  ): RoutedProvider[] {
     const googleKey = this.workspaceKey(workspaceId);
     if (this.injectedFactory) {
       const key = googleKey ?? this.config.gemini.apiKey;
       const provider = this.factory(key);
       if (!provider) return [];
       const google = this.config.aiProviders.providers.find((p) => p.id === 'google')!;
-      return [{ id: 'google', config: google, provider }];
+      return [{ id: 'google', config: google, provider, ...(overrideModel ? { modelOverride: overrideModel } : {}) }];
     }
 
     const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
-    const wsPreferred = row ? parseJson<{ aiProvider?: AiProviderId | null }>(row.settings_json, {}).aiProvider : null;
-    // per-call override > workspace setting > google (if has key) > order
-    const preferred = (overrideProvider as AiProviderId | null | undefined) ?? wsPreferred;
-    const order = preferred && this.config.aiProviders.order.includes(preferred)
+    const settings = row ? parseJson<{ aiProvider?: AiProviderId | null; aiModel?: string | null }>(row.settings_json, {}) : {};
+    const wsPreferred = settings.aiProvider ?? null;
+    const wsPreferredModel = settings.aiModel ?? null;
+
+    const cleanOverrideModel = overrideModel?.trim() || null;
+    const cleanOverrideProvider = (overrideProvider?.trim() as AiProviderId | undefined) || null;
+
+    let preferred: AiProviderId | null = cleanOverrideProvider ?? wsPreferred;
+    const preferredModel = cleanOverrideModel ?? (!cleanOverrideProvider || cleanOverrideProvider === wsPreferred ? wsPreferredModel : null);
+
+    // If only a model was given without a provider, try matching it to a configured provider.
+    if (!preferred && preferredModel) {
+      const match = this.config.aiProviders.providers.find((p) =>
+        staticModelsFor(p, this.config.gemini).includes(preferredModel),
+      );
+      if (match) preferred = match.id;
+    }
+
+    const knownProviderIds = new Set(this.config.aiProviders.providers.map((p) => p.id));
+    const order = preferred && knownProviderIds.has(preferred)
       ? [preferred, ...this.config.aiProviders.order.filter((id) => id !== preferred)]
       : googleKey
         ? ['google' as AiProviderId, ...this.config.aiProviders.order.filter((id) => id !== 'google')]
@@ -118,12 +145,16 @@ export class LlmGateway {
       const providerConfig = configured.get(id);
       const apiKey = id === 'google' ? googleKey ?? providerConfig?.apiKey : providerConfig?.apiKey;
       if (!providerConfig || !apiKey) continue;
-      const routedConfig = id === 'google' ? providerConfig : { ...providerConfig, model: providerConfig.models[tier] };
+      const isPreferred = Boolean(preferred && id === preferred);
+      const customModel = isPreferred && preferredModel ? preferredModel : undefined;
+      const routedConfig = id === 'google'
+        ? providerConfig
+        : { ...providerConfig, model: customModel ?? providerConfig.models[tier] };
       const provider =
         id === 'google'
           ? this.geminiProvider(apiKey)
           : new OpenAiCompatibleProvider(routedConfig, this.fetcher);
-      chain.push({ id, config: routedConfig, provider });
+      chain.push({ id, config: routedConfig, provider, ...(id === 'google' && customModel ? { modelOverride: customModel } : {}) });
     }
     return chain;
   }
@@ -157,9 +188,12 @@ export class LlmGateway {
     const usage = new Map(this.usage.byProvider(workspaceId).map((row) => [row.provider, row]));
     const configs = new Map(this.config.aiProviders.providers.map((provider) => [provider.id, provider]));
     const preferred = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
-    const preferredProvider = preferred ? parseJson<{ aiProvider?: AiProviderId | null }>(preferred.settings_json, {}).aiProvider ?? null : null;
+    const parsed = preferred ? parseJson<{ aiProvider?: AiProviderId | null; aiModel?: string | null }>(preferred.settings_json, {}) : {};
+    const preferredProvider = parsed.aiProvider ?? null;
+    const preferredModel = parsed.aiModel ?? null;
     const tier = this.defaultTier(workspaceId);
-    const order = preferredProvider && this.config.aiProviders.order.includes(preferredProvider)
+    const known = new Set(this.config.aiProviders.providers.map((p) => p.id));
+    const order = preferredProvider && known.has(preferredProvider)
       ? [preferredProvider, ...this.config.aiProviders.order.filter((id) => id !== preferredProvider)]
       : this.workspaceKey(workspaceId)
         ? ['google' as AiProviderId, ...this.config.aiProviders.order.filter((id) => id !== 'google')]
@@ -169,10 +203,13 @@ export class LlmGateway {
         const provider = configs.get(id)!;
         const configured = id === 'google' ? Boolean(this.config.gemini.apiKey || this.workspaceKey(workspaceId)) : Boolean(provider.apiKey);
         const stats = usage.get(id);
+        const defaultModel = id === 'google' ? this.config.gemini.models[tier] : provider.models[tier];
         return {
           id,
           name: provider.name,
-          model: id === 'google' ? this.config.gemini.models[tier] : provider.models[tier],
+          model: preferredProvider === id && preferredModel ? preferredModel : defaultModel,
+          defaultModel,
+          models: staticModelsFor(provider, this.config.gemini),
           configured,
           preferred: preferredProvider === id,
           quota: configured ? await this.liveQuota(provider) : { kind: 'not_configured' as const, message: 'Add this key in Render to enable the provider.' },
@@ -186,7 +223,46 @@ export class LlmGateway {
         };
       }),
     );
-    return { month: new Date().toISOString().slice(0, 7), preferredProvider, order, providers };
+    return { month: new Date().toISOString().slice(0, 7), preferredProvider, preferredModel, order, providers };
+  }
+
+  /** Lists all configured and unconfigured providers along with live-discovered + curated models (cached per provider). */
+  async modelCatalog(workspaceId: string) {
+    const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
+    const parsed = row ? parseJson<{ aiProvider?: AiProviderId | null; aiModel?: string | null }>(row.settings_json, {}) : {};
+    const preferredProvider = parsed.aiProvider ?? null;
+    const preferredModel = parsed.aiModel ?? null;
+    const tier = this.defaultTier(workspaceId);
+    const configs = new Map(this.config.aiProviders.providers.map((p) => [p.id, p]));
+    const ids = [...new Set([...this.config.aiProviders.order, ...this.config.aiProviders.providers.map((p) => p.id)])];
+    const now = Date.now();
+    const providers = await Promise.all(
+      ids.map(async (id) => {
+        const provider = configs.get(id)!;
+        const configured = id === 'google' ? Boolean(this.config.gemini.apiKey || this.workspaceKey(workspaceId)) : Boolean(provider.apiKey);
+        const defaultModel = id === 'google' ? this.config.gemini.models[tier] : provider.models[tier];
+        let models: string[];
+        if (!configured || id === 'google') {
+          models = staticModelsFor(provider, this.config.gemini);
+        } else {
+          const cached = this.modelCache.get(id);
+          if (cached && now - cached.at < MODELS_CACHE_TTL_MS) {
+            models = cached.models;
+          } else {
+            models = await discoverRemoteModels(provider, this.fetcher, this.config.gemini);
+            this.modelCache.set(id, { at: now, models });
+          }
+        }
+        return {
+          id,
+          name: provider.name,
+          configured,
+          defaultModel,
+          models,
+        };
+      }),
+    );
+    return { preferredProvider, preferredModel, providers };
   }
 
   private async liveQuota(provider: AiProviderConfig) {
@@ -284,10 +360,10 @@ export class LlmGateway {
               system: 'Reply with the single word: ok',
               messages: [{ role: 'user', text: 'ping' }],
               tier: 'balanced',
-              maxOutputTokens: 16,
+              maxOutputTokens: 256,
             };
             try {
-              const response = await new OpenAiCompatibleProvider(provider, this.fetcher).generate(request, 15_000);
+              const response = await new OpenAiCompatibleProvider(provider, this.fetcher).generate(request, 25_000);
               const model = response.model || provider.models.balanced;
               return {
                 provider: id,
@@ -410,19 +486,20 @@ export class LlmGateway {
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
-    const chain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider);
+    const chain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider, meta.preferredModel);
     if (!chain.length) this.providerFor(meta.workspaceId);
     let res: LlmResponse | undefined;
     let routedVia: AiProviderId | undefined;
     let lastError: unknown;
     for (const item of chain) {
       try {
-        res = await item.provider.generate(req);
+        const providerReq = item.modelOverride ? { ...req, model: item.modelOverride } : req;
+        res = await item.provider.generate(providerReq);
         routedVia = item.id;
         break;
       } catch (error) {
         lastError = error;
-        if (!(error instanceof LlmError) || !['auth', 'rate_limit', 'unavailable'].includes(error.kind)) throw error;
+        if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
         if (error.kind === 'auth') this.providers.clear();
       }
     }

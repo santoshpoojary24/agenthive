@@ -78,7 +78,7 @@ export class WorkspaceService {
   /* ----------------------------------- reads ----------------------------------- */
 
   private view(w: WorkspaceRow, role?: Role) {
-    const settings = parseJson<{ brand?: { name?: string; color?: string }; aiProvider?: AiProviderId | null }>(w.settings_json, {});
+    const settings = parseJson<{ brand?: { name?: string; color?: string }; aiProvider?: AiProviderId | null; aiModel?: string | null }>(w.settings_json, {});
     const brand = (settings.brand ?? {}) as { name?: string; color?: string };
     return {
       id: w.id,
@@ -89,6 +89,7 @@ export class WorkspaceService {
       timezone: w.timezone,
       aiTier: w.ai_tier,
       aiProvider: settings.aiProvider ?? null,
+      aiModel: settings.aiModel ?? null,
       monthlyBudgetUsd: w.monthly_budget_usd,
       paused: Boolean(w.paused),
       ownGeminiKey: Boolean(w.gemini_key_enc),
@@ -227,17 +228,18 @@ export class WorkspaceService {
     return this.get(workspaceId);
   }
 
-  setAiProvider(workspaceId: string, provider: AiProviderId | null, actor: Actor) {
+  setAiProvider(workspaceId: string, provider: AiProviderId | null, actor: Actor, model?: string | null) {
     if (provider && !this.llm.isProviderAvailable(workspaceId, provider)) {
       throw badRequest('That AI provider is not configured on the server.');
     }
-    this.patchSettings(workspaceId, { aiProvider: provider });
+    const cleanModel = provider ? (model?.trim() || null) : null;
+    this.patchSettings(workspaceId, { aiProvider: provider, aiModel: cleanModel });
     this.audit.log({
       workspaceId,
       actor,
       action: 'workspace.ai_provider_set',
       target: { type: 'workspace', id: workspaceId },
-      detail: { provider: provider ?? 'auto' },
+      detail: { provider: provider ?? 'auto', model: cleanModel },
     });
     return this.get(workspaceId);
   }

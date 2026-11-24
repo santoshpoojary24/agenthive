@@ -86,6 +86,8 @@ interface SessionRow {
   state_json: string;
   context_json: string;
   source: string;
+  ai_provider: string | null;
+  ai_model: string | null;
   llm_calls: number;
   error: string | null;
   created_at: string;
@@ -165,7 +167,7 @@ export class EngineerService {
 
   /* ----------------------------------- starting and talking ----------------------------------- */
 
-  create(workspaceId: string, actor: Actor, input: { prompt: string; title?: string; source?: 'web' | 'vscode'; context?: unknown }): ReturnType<EngineerService['view']> {
+  create(workspaceId: string, actor: Actor, input: { prompt: string; title?: string; source?: 'web' | 'vscode'; context?: unknown; aiProvider?: string | null; aiModel?: string | null }): ReturnType<EngineerService['view']> {
     const prompt = input.prompt.trim();
     if (prompt.length < 3) throw badRequest('Tell the team what you want to build.');
     if (prompt.length > 8000) throw badRequest('That is too long. Keep it under 8000 characters; you can add detail in follow-up messages.');
@@ -173,10 +175,12 @@ export class EngineerService {
     const id = newId('eng', 12);
     const now = nowIso();
     const title = oneLine(input.title || prompt, 70) || 'New build';
+    const aiProvider = input.aiProvider?.trim() || null;
+    const aiModel = input.aiModel?.trim() || null;
     this.db.tx(() => {
       this.db.run(
-        `INSERT INTO engineer_sessions (id, workspace_id, user_id, title, status, stage, step_seq, turn, state_json, context_json, source, created_at, updated_at)
-         VALUES (?,?,?,?,'running','clarify',0,1,?,?,?,?,?)`,
+        `INSERT INTO engineer_sessions (id, workspace_id, user_id, title, status, stage, step_seq, turn, state_json, context_json, source, ai_provider, ai_model, created_at, updated_at)
+         VALUES (?,?,?,?,'running','clarify',0,1,?,?,?,?,?,?,?)`,
         id,
         workspaceId,
         actor.id,
@@ -184,6 +188,8 @@ export class EngineerService {
         toJson(freshState(prompt)),
         toJson(this.cleanContext(input.context)),
         input.source === 'vscode' ? 'vscode' : 'web',
+        aiProvider,
+        aiModel,
         now,
         now,
       );
@@ -192,6 +198,16 @@ export class EngineerService {
     this.audit.log({ workspaceId, actor: { type: 'user', id: actor.id, name: actor.name }, action: 'engineer.start', target: { type: 'engineer_session', id }, detail: { source: input.source ?? 'web' } });
     this.emitter.emit(id);
     this.enqueue(id, 0, workspaceId);
+    return this.view(this.mustRow(workspaceId, id), actor.id);
+  }
+
+  setAiModel(workspaceId: string, id: string, actor: Actor, patch: { aiProvider?: string | null; aiModel?: string | null }) {
+    const s = this.mustWritable(workspaceId, id, actor);
+    const nextProvider = patch.aiProvider === undefined ? s.ai_provider : (patch.aiProvider?.trim() || null);
+    const nextModel = patch.aiModel !== undefined
+      ? (patch.aiModel?.trim() || null)
+      : (patch.aiProvider !== undefined && patch.aiProvider !== s.ai_provider ? null : s.ai_model);
+    this.db.run('UPDATE engineer_sessions SET ai_provider = ?, ai_model = ?, updated_at = ? WHERE id = ?', nextProvider, nextModel, nowIso(), id);
     return this.view(this.mustRow(workspaceId, id), actor.id);
   }
 
@@ -556,7 +572,12 @@ export class EngineerService {
     let calls = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await this.llm.generate(
-        { workspaceId: s.workspace_id, purpose: `engineer.${agent.toLowerCase()}` },
+        {
+          workspaceId: s.workspace_id,
+          purpose: `engineer.${agent.toLowerCase()}`,
+          preferredProvider: s.ai_provider ?? undefined,
+          preferredModel: s.ai_model ?? undefined,
+        },
         {
           system,
           messages: [{ role: 'user', text: attempt ? `${user}\n\nYour last answer was not valid JSON. Answer again with only the JSON object.` : user }],
@@ -797,6 +818,8 @@ export class EngineerService {
       stage: r.stage,
       turn: r.turn,
       source: r.source,
+      aiProvider: r.ai_provider ?? null,
+      aiModel: r.ai_model ?? null,
       error: r.error,
       llmCalls: r.llm_calls,
       questions: r.status === 'awaiting_answer' ? st.pendingQuestions : [],
