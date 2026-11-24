@@ -14,6 +14,13 @@ export const store = {
       /* ignore */
     }
   },
+  del(key: string) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  },
   json<T>(key: string, fallback: T): T {
     try {
       const v = localStorage.getItem(key);

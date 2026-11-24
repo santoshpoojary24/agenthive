@@ -11,6 +11,7 @@ import { adminRoutes } from './routes/admin.ts';
 import { agentRoutes } from './routes/agents.ts';
 import { appRoutes } from './routes/apps.ts';
 import { authRoutes } from './routes/auth.ts';
+import { consentRoutes, legalRoutes } from './routes/compliance.ts';
 import { automationHookRoutes, healthRoutes, oauthCallbackRoutes, webhookRoutes } from './routes/public.ts';
 import { assistantRoutes } from './routes/assistant.ts';
 import { peopleRoutes } from './routes/people.ts';
@@ -100,8 +101,10 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
   api.use('/public', publicBookingRoutes(svc));
   // Connecting an editor: the tool has no account yet, so these two are public (and rate limited by address).
   api.use('/device', devicePublicRoutes(svc));
+  api.use('/legal', legalRoutes(svc, mw));
   api.use(mw.attach);
   api.use(limitsFor(svc).api);
+  api.use('/consent', consentRoutes(svc, mw));
   api.use('/auth', authRoutes(svc, mw));
   api.use('/device', deviceUserRoutes(svc, mw));
   api.use('/dev', whoamiRoutes(svc, mw));

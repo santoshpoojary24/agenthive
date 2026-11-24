@@ -90,6 +90,12 @@ const EnvSchema = z.object({
   RUN_TIMEOUT_SECONDS: z.coerce.number().int().min(10).default(600),
   AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(12),
 
+  LEGAL_ENTITY_NAME: z.string().default('AgentHive'),
+  LEGAL_ENTITY_ADDRESS: z.string().default('India (Online SaaS Workspace Platform)'),
+  GRIEVANCE_OFFICER_NAME: z.string().default('Data Protection & Grievance Officer'),
+  GRIEVANCE_OFFICER_EMAIL: z.string().default('grievance@agenthive.app'),
+  GRIEVANCE_RESPONSE_DAYS: z.coerce.number().int().min(1).max(30).default(15),
+
   // Optional platform-level OAuth apps / webhook secrets (can also be entered in Settings → Server)
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
@@ -191,6 +197,13 @@ export type Config = {
   workerConcurrency: number;
   runTimeoutSeconds: number;
   agentMaxSteps: number;
+  legal: {
+    entityName: string;
+    entityAddress: string;
+    grievanceOfficerName: string;
+    grievanceOfficerEmail: string;
+    grievanceResponseDays: number;
+  };
   platform: Record<string, string | undefined>;
   endpoints: Endpoints;
 };
@@ -296,6 +309,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     workerConcurrency: e.WORKER_CONCURRENCY,
     runTimeoutSeconds: e.RUN_TIMEOUT_SECONDS,
     agentMaxSteps: e.AGENT_MAX_STEPS,
+    legal: {
+      entityName: e.LEGAL_ENTITY_NAME,
+      entityAddress: e.LEGAL_ENTITY_ADDRESS,
+      grievanceOfficerName: e.GRIEVANCE_OFFICER_NAME,
+      grievanceOfficerEmail: e.GRIEVANCE_OFFICER_EMAIL,
+      grievanceResponseDays: e.GRIEVANCE_RESPONSE_DAYS,
+    },
     platform: {
       'google.client_id': e.GOOGLE_CLIENT_ID,
       'google.client_secret': e.GOOGLE_CLIENT_SECRET,

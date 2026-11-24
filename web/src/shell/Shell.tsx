@@ -1,8 +1,8 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { BellRing, Building2, Code2, Check, ChevronsUpDown, Home, LayoutGrid, LogOut, Menu as MenuIcon, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PauseCircle, Plug, Plus, Search, Settings, Sparkles, Sun, Workflow, type LucideIcon } from 'lucide-react';
+import { BellRing, Building2, Code2, Check, ChevronsUpDown, Home, LayoutGrid, LogOut, Menu as MenuIcon, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PauseCircle, Plug, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Workflow, type LucideIcon } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { usePrefs } from '../lib/prefs';
 import { useBrandTheme } from '../lib/brand';
@@ -252,6 +252,15 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
                 Your account
               </MenuItem>
               <MenuItem
+                icon={<ShieldCheck size={16} />}
+                onClick={() => {
+                  close();
+                  nav('/consent');
+                }}
+              >
+                Cookies & DPDP Consent
+              </MenuItem>
+              <MenuItem
                 danger
                 icon={<LogOut size={16} />}
                 onClick={async () => {
@@ -426,6 +435,17 @@ export function Shell() {
               <Outlet />
             </Suspense>
           </div>
+          <footer className="mt-8 border-t border-line px-4 py-3 text-xs text-faint sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>India DPDP Act, 2023 & IT Act Compliant</span>
+              <div className="flex flex-wrap gap-4">
+                <Link to="/cookies" className="hover:text-ink hover:underline">Cookies</Link>
+                <Link to="/consent" className="hover:text-ink hover:underline">Consent & DPDP Rights</Link>
+                <Link to="/privacy" className="hover:text-ink hover:underline">Privacy</Link>
+                <Link to="/terms" className="hover:text-ink hover:underline">Terms</Link>
+              </div>
+            </div>
+          </footer>
         </main>
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />

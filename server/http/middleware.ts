@@ -29,6 +29,7 @@ export const sessionCookieName = (config: Config) => (config.cookieSecure ? '__H
 export const oauthCookieName = (config: Config) => (config.cookieSecure ? '__Secure-ah_oauth' : 'ah_oauth');
 /** Holds the half-finished sign-in (password or Google done, second step still to do). Only sent to /api/auth. */
 export const twoFactorCookieName = (config: Config) => (config.cookieSecure ? '__Secure-ah_2fa' : 'ah_2fa');
+export const visitorCookieName = (_config?: Config) => 'ah_visitor';
 
 export function parseCookies(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};

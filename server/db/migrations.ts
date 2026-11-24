@@ -955,4 +955,54 @@ ALTER TABLE engineer_sessions ADD COLUMN ai_provider TEXT NULL;
 ALTER TABLE engineer_sessions ADD COLUMN ai_model TEXT NULL;
 `,
   },
+  {
+    id: 19,
+    name: 'india_dpdp_compliance',
+    sql: `
+CREATE TABLE consent_records (
+  id TEXT PRIMARY KEY,
+  visitor_id TEXT NOT NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  notice_version TEXT NOT NULL,
+  policy_hash TEXT NOT NULL,
+  action TEXT NOT NULL,
+  purposes_json TEXT NOT NULL,
+  source TEXT NOT NULL,
+  language TEXT NOT NULL DEFAULT 'en',
+  ip_hash TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_consent_visitor ON consent_records(visitor_id, created_at);
+CREATE INDEX idx_consent_user ON consent_records(user_id, created_at);
+
+CREATE TABLE dpdp_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_type TEXT NOT NULL,
+  details TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  resolution_note TEXT,
+  due_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX idx_dpdp_requests_user ON dpdp_requests(user_id, created_at);
+
+CREATE TABLE grievance_tickets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  category TEXT NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'acknowledged',
+  resolution_note TEXT,
+  due_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX idx_grievance_user ON grievance_tickets(user_id, created_at);
+`,
+  },
 ];

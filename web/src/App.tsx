@@ -8,6 +8,12 @@ import { Login, Signup } from './pages/Auth';
 import { InvitePage } from './pages/Invite';
 import { Welcome } from './pages/Welcome';
 import { Home } from './pages/Home';
+import { ConsentBanner } from './ui/ConsentBanner';
+
+const CookiesPage = lazy(() => import('./pages/Cookies'));
+const ConsentPage = lazy(() => import('./pages/Consent'));
+const PrivacyPage = lazy(() => import('./pages/Consent').then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/Consent').then((m) => ({ default: m.TermsPage })));
 
 const Inbox = lazy(() => import('./pages/Inbox'));
 const Team = lazy(() => import('./pages/Team'));
@@ -84,6 +90,10 @@ export function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/cookies" element={<CookiesPage />} />
+        <Route path="/consent" element={<ConsentPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
         <Route path="/invite/:token" element={<InvitePage />} />
         <Route path="/book/:token" element={<PublicBooking />} />
         <Route
@@ -145,6 +155,7 @@ export function App() {
         </Route>
         <Route path="*" element={<Landing />} />
       </Routes>
+      <ConsentBanner />
     </Suspense>
   );
 }

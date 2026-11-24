@@ -5,11 +5,18 @@ import { notFound, tooMany } from '../../lib/errors.ts';
 import { publicUser } from '../../services/auth.ts';
 import { safeReturn } from '../../services/oauth.ts';
 import type { Services } from '../../container.ts';
-import { actorOf, h, oauthCookieName, parse, parseCookies, requestBase, sessionCookieName, setCookie, twoFactorCookieName } from '../middleware.ts';
+import { actorOf, h, oauthCookieName, parse, parseCookies, requestBase, sessionCookieName, setCookie, twoFactorCookieName, visitorCookieName } from '../middleware.ts';
 import type { createAuthMiddleware } from '../middleware.ts';
 
 const Email = z.string().trim().min(3).max(200);
-const Signup = z.object({ email: Email, password: z.string().min(1).max(200), name: z.string().trim().min(1).max(100), invite: z.string().max(200).optional() });
+const Signup = z.object({
+  email: Email,
+  password: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(100),
+  invite: z.string().max(200).optional(),
+  consentAccepted: z.boolean().optional(),
+  consentLanguage: z.enum(['en', 'hi']).optional(),
+});
 const Login = z.object({ email: Email, password: z.string().min(1).max(200) });
 
 export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddleware>): Router {
@@ -28,6 +35,7 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
     svc.auth.destroySession(parseCookies(req.headers.cookie)[cookie]);
     const s = svc.auth.createSession(userId, { ip: req.ip, userAgent: req.headers['user-agent'] });
     setCookie(res, svc.config, cookie, s.token, { maxAgeSec: svc.config.sessionTtlDays * 86400 });
+    svc.compliance.linkVisitorToUser(parseCookies(req.headers.cookie)[visitorCookieName()], userId);
   };
   const limitSensitive = (userId: string) => {
     if (!sensitiveLimiter.take(userId)) throw tooMany('Too many attempts. Wait a few minutes and try again.');
@@ -57,6 +65,20 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
       const user = await svc.auth.signup({ email: b.email, password: b.password, name: b.name, inviteEmail: invite?.email });
       if (b.invite) svc.workspaces.acceptInvite(b.invite, user);
       startSession(req, res, user.id);
+      if (b.consentAccepted) {
+        const visitorId = parseCookies(req.headers.cookie)[visitorCookieName()];
+        const rec = svc.compliance.recordConsent({
+          visitorId,
+          userId: user.id,
+          action: 'grant',
+          purposes: { essential: true, preferences: true, analytics: true, ai_processing: true, communications: true },
+          source: 'signup',
+          language: b.consentLanguage ?? 'en',
+          ip: req.ip,
+          userAgent: req.headers['user-agent'],
+        });
+        setCookie(res, svc.config, visitorCookieName(), rec.visitorId, { maxAgeSec: 365 * 86400 });
+      }
       res.status(201).json(me(user.id, publicUser(user)));
     }),
   );

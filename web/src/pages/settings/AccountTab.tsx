@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { LogOut } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { LogOut, ShieldCheck } from 'lucide-react';
 import { useSession } from '../../lib/session';
 import { usePrefs } from '../../lib/prefs';
 import { api } from '../../lib/api';
@@ -127,6 +127,19 @@ export function AccountTab() {
       <DevicesCard />
 
       <ActivityCard />
+
+      <Card title="Privacy, Cookies & DPDP Consent (India)" hint="Manage cookie & AI processing consent, view timestamped consent receipts, export your personal data (Sec 11), or contact the Grievance Officer.">
+        <div className="flex flex-wrap gap-2.5">
+          <Link to="/consent">
+            <Button variant="secondary" icon={<ShieldCheck size={15} />}>
+              Consent & DPDP Rights Center
+            </Button>
+          </Link>
+          <Link to="/cookies">
+            <Button variant="ghost">Cookies Policy & Inventory</Button>
+          </Link>
+        </div>
+      </Card>
 
       <div>
         <Button

@@ -3,7 +3,7 @@ import { RateLimiter } from '../../lib/rate-limit.ts';
 import { AppError, errMessage } from '../../lib/errors.ts';
 import { safeReturn } from '../../services/oauth.ts';
 import type { Services } from '../../container.ts';
-import { h, oauthCookieName, parseCookies, sessionCookieName, setCookie, twoFactorCookieName } from '../middleware.ts';
+import { h, oauthCookieName, parseCookies, sessionCookieName, setCookie, twoFactorCookieName, visitorCookieName } from '../middleware.ts';
 
 const addQuery = (path: string, q: Record<string, string | undefined>) => {
   const [base, hash] = path.split('#');
@@ -58,6 +58,7 @@ export function oauthCallbackRoutes(svc: Services): Router {
           }
           const s = svc.auth.createSession(user.id, { ip: req.ip, userAgent: req.headers['user-agent'] });
           setCookie(res, svc.config, sessionCookieName(svc.config), s.token, { maxAgeSec: svc.config.sessionTtlDays * 86400 });
+          svc.compliance.linkVisitorToUser(parseCookies(req.headers.cookie)[visitorCookieName()], user.id);
           svc.auth.recordSignIn(user, req.ip, 'google');
           return res.redirect(safeReturn(out.returnTo));
         }

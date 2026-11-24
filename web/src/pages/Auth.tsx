@@ -46,6 +46,12 @@ export function AuthFrame({ title, subtitle, children, footer }: { title: string
           {subtitle && <p className="mt-1.5 text-[15px] text-muted">{subtitle}</p>}
           <div className="mt-7">{children}</div>
           {footer && <div className="mt-6 text-sm text-muted">{footer}</div>}
+          <div className="mt-6 flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-4 text-xs text-faint">
+            <Link to="/cookies" className="hover:text-ink hover:underline">Cookies Policy</Link>
+            <Link to="/consent" className="hover:text-ink hover:underline">Consent & DPDP Rights</Link>
+            <Link to="/privacy" className="hover:text-ink hover:underline">Privacy Notice</Link>
+            <Link to="/terms" className="hover:text-ink hover:underline">Terms</Link>
+          </div>
         </div>
       </main>
     </div>
@@ -227,6 +233,7 @@ export function Signup() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const invite = sp.get('invite') ?? undefined;
@@ -245,7 +252,7 @@ export function Signup() {
     setBusy(true);
     setError(null);
     try {
-      after(await api.post('/auth/signup', { name, email, password, invite }));
+      after(await api.post('/auth/signup', { name, email, password, invite, consentAccepted, consentLanguage: 'en' }));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -281,7 +288,23 @@ export function Signup() {
         <Field label="Password" hint="At least 10 characters. A few random words work well.">
           <Input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
-        <Button type="submit" variant="primary" className="w-full" loading={busy}>
+        <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel2 p-3 text-xs leading-relaxed text-muted">
+          <input
+            type="checkbox"
+            required
+            checked={consentAccepted}
+            onChange={(e) => setConsentAccepted(e.target.checked)}
+            className="mt-0.5 size-4 shrink-0 rounded border-line2 accent-brand"
+          />
+          <span>
+            I confirm I am 18+ years old and give free, informed consent under India&apos;s DPDP Act, 2023 as described in the{' '}
+            <Link to="/consent" className="font-medium text-brand hover:underline">Consent Notice</Link>,{' '}
+            <Link to="/privacy" className="font-medium text-brand hover:underline">Privacy Notice</Link>,{' '}
+            <Link to="/cookies" className="font-medium text-brand hover:underline">Cookies Policy</Link>, and{' '}
+            <Link to="/terms" className="font-medium text-brand hover:underline">Terms</Link>.
+          </span>
+        </label>
+        <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!consentAccepted}>
           {first ? 'Create admin account' : 'Create account'}
         </Button>
       </form>
