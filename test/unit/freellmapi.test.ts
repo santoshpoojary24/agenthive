@@ -60,3 +60,17 @@ test('FreeLLMAPI maps authentication and rate-limit errors without exposing resp
     (error: unknown) => error instanceof LlmError && error.kind === 'rate_limit',
   );
 });
+
+test('FreeLLMAPI model-catalog errors include safe network diagnostics', async () => {
+  const networkError = Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+  const provider = new FreeLlmApiProvider(
+    'test-server-key',
+    'https://freellm.example.com/v1',
+    { smart: 'auto:smart', balanced: 'auto:balanced', economy: 'auto:fast' },
+    async () => { throw networkError; },
+  );
+  await assert.rejects(
+    provider.listAvailableModels(),
+    (error: unknown) => error instanceof LlmError && error.kind === 'unavailable' && /UND_ERR_CONNECT_TIMEOUT/.test(error.message),
+  );
+});

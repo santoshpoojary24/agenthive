@@ -94,10 +94,13 @@ export class FreeLlmApiProvider implements LlmProvider {
       response = await this.fetcher(`${this.baseUrl}/models?available=true`, {
         method: 'GET',
         headers: { authorization: `Bearer ${this.apiKey}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(60_000),
       });
-    } catch {
-      throw new LlmError('Could not reach the FreeLLMAPI model catalog. Check its URL and availability.', 'unavailable');
+    } catch (error) {
+      const causeCode = error && typeof error === 'object' && 'cause' in error ? error.cause : undefined;
+      const code = causeCode && typeof causeCode === 'object' && 'code' in causeCode ? causeCode.code : undefined;
+      const detail = typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : error instanceof Error ? ` (${error.name})` : '';
+      throw new LlmError(`Could not reach the FreeLLMAPI model catalog${detail}. Check its URL and availability.`, 'unavailable');
     }
 
     const body = await response.json().catch(() => null) as Record<string, any> | null;
