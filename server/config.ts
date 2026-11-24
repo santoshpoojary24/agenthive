@@ -35,6 +35,22 @@ const EnvSchema = z.object({
   PUBLIC_BOOKING_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(10),
 
   GEMINI_API_KEY: z.string().optional(),
+  GOOGLE_KEY: z.string().optional(),
+  AGNES_KEY: z.string().optional(),
+  BLAZE_KEY: z.string().optional(),
+  COHERE_KEY: z.string().optional(),
+  NVIDIA_KEY: z.string().optional(),
+  OPENROUTER_KEY: z.string().optional(),
+  REQUESTY_KEY: z.string().optional(),
+  XKIRO_KEY: z.string().optional(),
+  AI_PROVIDER_ORDER: z.string().default('google,openrouter,nvidia,cohere,requesty,agnes,blaze,xkiro'),
+  AGNES_MODEL: z.string().default('agnes-2.0-flash'),
+  BLAZE_MODEL: z.string().default('free/deepseek-v4.1-flash-temp'),
+  COHERE_MODEL: z.string().default('command-a-03-2025'),
+  NVIDIA_MODEL: z.string().default('nvidia/nemotron-3-ultra-550b-a55b'),
+  OPENROUTER_MODEL: z.string().default('openrouter/auto'),
+  REQUESTY_MODEL: z.string().default('vertex/gemini-4-neon'),
+  XKIRO_MODEL: z.string().default('mistralai/mistral-medium-3.5'),
   // Explicit model IDs (Google's docs, Nov 2026). The -latest aliases are not documented any more, so they are not relied on.
   // Smart = Gemini 4 Argon, which Google sells on paid plans only: a free key falls back to the next model by itself.
   GEMINI_MODEL_SMART: z.string().default('gemini-4-argon'),
@@ -97,6 +113,18 @@ export const DEFAULT_ENDPOINTS = {
 } as const;
 export type Endpoints = Record<keyof typeof DEFAULT_ENDPOINTS, string>;
 
+export type AiProviderId = 'google' | 'agnes' | 'blaze' | 'cohere' | 'nvidia' | 'openrouter' | 'requesty' | 'xkiro';
+
+export interface AiProviderConfig {
+  id: AiProviderId;
+  name: string;
+  apiKey?: string;
+  baseUrl: string;
+  model: string;
+  dashboardUrl: string;
+  quotaEndpoint?: 'openrouter' | 'xkiro';
+}
+
 export type Config = {
   env: 'development' | 'production' | 'test';
   port: number;
@@ -129,6 +157,10 @@ export type Config = {
     videoModel: string;
     liveUrl: string;
   };
+  aiProviders: {
+    order: AiProviderId[];
+    providers: AiProviderConfig[];
+  };
   workerConcurrency: number;
   runTimeoutSeconds: number;
   agentMaxSteps: number;
@@ -143,6 +175,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     throw new Error(`Invalid environment configuration:\n${msg}`);
   }
   const e = parsed.data;
+  const providerIds: AiProviderId[] = ['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro'];
+  const aiProviderOrder = e.AI_PROVIDER_ORDER.split(',').map((id) => id.trim()).filter(Boolean);
+  if (!aiProviderOrder.length || aiProviderOrder.some((id) => !providerIds.includes(id as AiProviderId)) || new Set(aiProviderOrder).size !== aiProviderOrder.length) {
+    throw new Error(`AI_PROVIDER_ORDER must contain unique provider IDs from: ${providerIds.join(', ')}.`);
+  }
   if (e.SUPABASE_DB_URL && (!e.SUPABASE_URL || !e.SUPABASE_SERVICE_ROLE_KEY)) {
     throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when SUPABASE_DB_URL is configured.');
   }
@@ -173,6 +210,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   if (appSecret.length < 32) throw new Error('APP_SECRET must be at least 32 characters.');
 
   const appUrl = overrides.appUrl ?? e.APP_URL?.replace(/\/+$/, '');
+  const googleApiKey = (e.GOOGLE_KEY || e.GEMINI_API_KEY) !== 'MY_GEMINI_API_KEY' ? e.GOOGLE_KEY || e.GEMINI_API_KEY : undefined;
   const cookieSecure =
     overrides.cookieSecure ?? (e.COOKIE_SECURE !== undefined ? e.COOKIE_SECURE === 'true' : Boolean(appUrl?.startsWith('https://')));
 
@@ -198,13 +236,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     publicBookingRatePerHour: e.PUBLIC_BOOKING_RATE_PER_HOUR,
     videoMaxPerDay: e.VIDEO_MAX_PER_DAY,
     gemini: {
-      apiKey: e.GEMINI_API_KEY && e.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' ? e.GEMINI_API_KEY : undefined,
+      apiKey: googleApiKey,
       models: { smart: e.GEMINI_MODEL_SMART, balanced: e.GEMINI_MODEL_BALANCED, economy: e.GEMINI_MODEL_ECONOMY },
       fallbackModels: e.GEMINI_FALLBACK_MODELS.split(',').map((m) => m.trim()).filter(Boolean),
       embeddingModel: e.GEMINI_EMBEDDING_MODEL,
       liveModel: e.GEMINI_LIVE_MODEL,
       videoModel: e.GEMINI_VIDEO_MODEL,
       liveUrl: e.GEMINI_LIVE_URL,
+    },
+    aiProviders: {
+      order: aiProviderOrder as AiProviderId[],
+      providers: [
+        { id: 'google', name: 'Google Gemini', apiKey: googleApiKey, baseUrl: 'https://generativelanguage.googleapis.com', model: e.GEMINI_MODEL_BALANCED, dashboardUrl: 'https://aistudio.google.com/rate-limit' },
+        { id: 'agnes', name: 'Agnes AI', apiKey: e.AGNES_KEY || undefined, baseUrl: 'https://apihub.agnes-ai.com/v1', model: e.AGNES_MODEL, dashboardUrl: 'https://platform.agnes-ai.com' },
+        { id: 'blaze', name: 'BlazeAPI', apiKey: e.BLAZE_KEY || undefined, baseUrl: 'https://api.blazeapi.org/paid/v1', model: e.BLAZE_MODEL, dashboardUrl: 'https://blazeapi.org' },
+        { id: 'cohere', name: 'Cohere', apiKey: e.COHERE_KEY || undefined, baseUrl: 'https://api.cohere.ai/compatibility/v1', model: e.COHERE_MODEL, dashboardUrl: 'https://dashboard.cohere.com' },
+        { id: 'nvidia', name: 'NVIDIA NIM', apiKey: e.NVIDIA_KEY || undefined, baseUrl: 'https://integrate.api.nvidia.com/v1', model: e.NVIDIA_MODEL, dashboardUrl: 'https://build.nvidia.com' },
+        { id: 'openrouter', name: 'OpenRouter', apiKey: e.OPENROUTER_KEY || undefined, baseUrl: 'https://openrouter.ai/api/v1', model: e.OPENROUTER_MODEL, dashboardUrl: 'https://openrouter.ai/settings/keys', quotaEndpoint: 'openrouter' },
+        { id: 'requesty', name: 'Requesty', apiKey: e.REQUESTY_KEY || undefined, baseUrl: 'https://router.requesty.ai/v1', model: e.REQUESTY_MODEL, dashboardUrl: 'https://requesty.ai' },
+        { id: 'xkiro', name: 'xKiro', apiKey: e.XKIRO_KEY || undefined, baseUrl: 'https://api.xkiro.com/v1', model: e.XKIRO_MODEL, dashboardUrl: 'https://xkiro.com', quotaEndpoint: 'xkiro' },
+      ],
     },
     workerConcurrency: e.WORKER_CONCURRENCY,
     runTimeoutSeconds: e.RUN_TIMEOUT_SECONDS,
@@ -224,7 +275,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     },
     endpoints: { ...DEFAULT_ENDPOINTS },
   };
-  const { platform, endpoints, gemini, ...rest } = overrides;
+  const { platform, endpoints, gemini, aiProviders, ...rest } = overrides;
   return {
     ...base,
     ...rest,
@@ -234,6 +285,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     dataDir,
     dbPath: overrides.dbPath ?? base.dbPath,
     gemini: { ...base.gemini, ...(gemini ?? {}) },
+    aiProviders: {
+      ...base.aiProviders,
+      ...(aiProviders ?? {}),
+      order: aiProviders?.order ?? base.aiProviders.order,
+      providers: aiProviders?.providers ?? base.aiProviders.providers,
+    },
     platform: { ...base.platform, ...(platform ?? {}) },
     endpoints: { ...base.endpoints, ...(endpoints ?? {}) },
   };

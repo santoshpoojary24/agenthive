@@ -126,7 +126,7 @@ function Start({ status, onSend, busy }: { status?: Status; onSend: (t: string) 
       </div>
       {status && !status.aiConfigured && (
         <Notice tone="signal" title="The Assistant needs an AI key" className="mb-4" action={<Link to={to('settings/ai')}><Button size="sm">Open AI settings</Button></Link>}>
-          Add your Gemini key once and the Assistant can start building. Until then you can still pick a ready-made template.
+          Add a Gemini key or configure an AI provider in Render before using the Assistant. Until then you can still pick a ready-made template.
         </Notice>
       )}
       <Composer big autoFocus onSend={onSend} busy={busy} disabled={status ? !status.aiConfigured : false} placeholder="Tell me what to build, for example: reply to my Instagram DMs and hand angry customers to me" />

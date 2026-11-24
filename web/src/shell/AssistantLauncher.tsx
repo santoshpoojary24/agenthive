@@ -177,7 +177,7 @@ export function AssistantLauncher() {
                 <h3 className="font-display text-[1.15rem] font-semibold leading-snug">What should your AI team take off your plate?</h3>
                 <p className="mt-1.5 text-[13.5px] text-muted">Say it the way you would tell a colleague. I connect your apps and employees, check the result, and wait for your OK before anything runs.</p>
                 {status.data && !status.data.aiConfigured && (
-                  <Notice tone="signal" className="mt-4" title="Add your Gemini key first" action={<Link to={to('settings/ai')} onClick={() => setOpen(false)}><Button size="sm">AI settings</Button></Link>}>
+                  <Notice tone="signal" className="mt-4" title="Connect an AI provider first" action={<Link to={to('settings/ai')} onClick={() => setOpen(false)}><Button size="sm">AI settings</Button></Link>}>
                     Keys starting with AQ. and AIza both work.
                   </Notice>
                 )}

@@ -321,7 +321,7 @@ export function Home() {
       </div>
       {!o.ai.configured && (
         <Notice tone="signal" title="Your AI team cannot think yet" className="mb-6" action={can('admin') ? <Link to={to('settings/ai')} className="rounded-md bg-signal px-3 py-1.5 text-sm font-medium text-[#2b1c00]">Add an AI key</Link> : undefined}>
-          Add a Google Gemini key so employees can read messages and reply. It takes a minute and has a free tier.
+          Add a Gemini key or ask your administrator to configure an AI provider in Render so employees can read messages and reply.
         </Notice>
       )}
       {can('admin') && <AssistantPrompt />}

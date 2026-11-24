@@ -224,6 +224,7 @@ export class GeminiProvider implements LlmProvider {
       toolCalls,
       usage: { tokensIn: Number(u.promptTokenCount ?? 0), tokensOut: Number(u.candidatesTokenCount ?? 0) + Number(u.thoughtsTokenCount ?? 0) },
       model,
+      provider: 'google',
       raw: parts,
       finishReason: cand?.finishReason,
     };

@@ -7,6 +7,7 @@ import { actorOf, h, parse, requestBase } from '../middleware.ts';
 import type { createAuthMiddleware } from '../middleware.ts';
 
 const Tier = z.enum(['smart', 'balanced', 'economy']);
+const AiProvider = z.enum(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
 const WorkspaceBody = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   businessType: z.string().max(80).optional(),
@@ -81,6 +82,23 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     h(async (req, res) => {
       const b = parse(z.object({ key: z.string().max(300).nullable() }), req.body);
       res.json({ workspace: await svc.workspaces.setGeminiKey(req.ws!.id, b.key, actorOf(req)) });
+    }),
+  );
+
+  r.get(
+    '/ai/providers',
+    admin,
+    h(async (req, res) => {
+      res.json(await svc.llm.providerStatus(req.ws!.id));
+    }),
+  );
+
+  r.put(
+    '/ai/provider',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({ provider: AiProvider.nullable() }), req.body);
+      res.json({ workspace: svc.workspaces.setAiProvider(req.ws!.id, b.provider, actorOf(req)) });
     }),
   );
 

@@ -17,6 +17,7 @@ export interface Workspace {
   website: string | null;
   timezone: string;
   aiTier: 'smart' | 'balanced' | 'economy';
+  aiProvider: string | null;
   monthlyBudgetUsd: number;
   paused: boolean;
   ownGeminiKey: boolean;
@@ -260,6 +261,7 @@ export interface Usage {
   month: string;
   budgetUsd: number;
   spentUsd: number;
+  unpricedCalls?: number;
   byAgent: { agentId: string | null; name: string | null; costUsd: number; tokensIn: number; tokensOut: number }[];
   byDay: { day: string; costUsd: number }[];
 }

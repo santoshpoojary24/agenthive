@@ -8,6 +8,7 @@ import { loadConfig, type Config } from '../../server/config.ts';
 import { createServices, type Services } from '../../server/container.ts';
 import { createApp } from '../../server/http/app.ts';
 import { createLogger } from '../../server/lib/logger.ts';
+import type { Fetcher } from '../../server/lib/http.ts';
 import { FakeWorld } from '../fakes/world.ts';
 import { ScriptedLlm } from '../fakes/llm.ts';
 import { FakeLiveServer } from '../fakes/live.ts';
@@ -76,7 +77,7 @@ export interface Harness {
   close: () => Promise<void>;
 }
 
-export async function createHarness(opts: { schedulerTickMs?: number; overrides?: Partial<Config>; webRoot?: string; realGemini?: boolean } = {}): Promise<Harness> {
+export async function createHarness(opts: { schedulerTickMs?: number; overrides?: Partial<Config>; webRoot?: string; realGemini?: boolean; realProviders?: boolean; fetcher?: Fetcher } = {}): Promise<Harness> {
   const world = await new FakeWorld().start();
   const llm = new ScriptedLlm();
   const live = await new FakeLiveServer().start();
@@ -96,7 +97,8 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
   });
   const svc = createServices(config, {
     // realGemini: use the real Gemini client, pointed at the fake Google server, so the fallback logic runs for real.
-    llmFactory: opts.realGemini ? undefined : (key) => (key ? llm : null),
+    llmFactory: opts.realGemini || opts.realProviders ? undefined : (key) => (key ? llm : null),
+    fetcher: opts.fetcher,
     log: createLogger({ silent: true }),
     schedulerTickMs: opts.schedulerTickMs ?? 60_000,
     queuePollMs: 50,

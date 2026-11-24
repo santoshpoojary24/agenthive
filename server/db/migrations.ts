@@ -929,4 +929,12 @@ CREATE TABLE device_codes (
 );
 `,
   },
+  {
+    id: 16,
+    name: 'ai_provider_usage',
+    sql: `
+ALTER TABLE usage_ledger ADD COLUMN provider TEXT NOT NULL DEFAULT 'google';
+ALTER TABLE usage_ledger ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1;
+`,
+  },
 ];

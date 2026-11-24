@@ -57,13 +57,18 @@ export class UsageService {
     runId?: string | null;
     purpose: string;
     model: string;
+    provider?: string;
+    costUsd?: number;
     tokensIn: number;
     tokensOut: number;
   }): number {
-    const cost = costOf(u.model, u.tokensIn, u.tokensOut);
+    const provider = u.provider ?? 'google';
+    const reportedCost = typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) && u.costUsd >= 0 ? u.costUsd : undefined;
+    const costKnown = provider === 'google' || reportedCost !== undefined;
+    const cost = reportedCost ?? (provider === 'google' ? costOf(u.model, u.tokensIn, u.tokensOut) : 0);
     this.db.run(
-      `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at, provider, cost_known)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       newId('use'),
       u.workspaceId,
       u.agentId ?? null,
@@ -75,6 +80,8 @@ export class UsageService {
       u.tokensOut,
       cost,
       nowIso(),
+      provider,
+      costKnown ? 1 : 0,
     );
     this.warnIfNeeded(u.workspaceId);
     return cost;
@@ -150,7 +157,28 @@ export class UsageService {
       workspaceId,
       monthStart(),
     );
+    const unpriced = this.db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM usage_ledger WHERE workspace_id = ? AND created_at >= ? AND cost_known = 0',
+      workspaceId,
+      monthStart(),
+    )?.n ?? 0;
     const byAgent = byAgentRows.map((r) => ({ agentId: r.agent_id, name: r.name, costUsd: r.cost, tokensIn: r.tin, tokensOut: r.tout }));
-    return { month: monthStart().slice(0, 7), budgetUsd: ws?.monthly_budget_usd ?? 0, spentUsd: spent, byAgent, byDay: byDay.map((d) => ({ day: d.day, costUsd: d.cost })) };
+    return { month: monthStart().slice(0, 7), budgetUsd: ws?.monthly_budget_usd ?? 0, spentUsd: spent, unpricedCalls: unpriced, byAgent, byDay: byDay.map((d) => ({ day: d.day, costUsd: d.cost })) };
+  }
+
+  byProvider(workspaceId: string) {
+    return this.db.all<{ provider: string; tokens_in: number; tokens_out: number; cost_usd: number; unpriced_calls: number }>(
+      `SELECT provider, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
+              SUM(cost_usd) AS cost_usd, SUM(CASE WHEN cost_known = 0 THEN 1 ELSE 0 END) AS unpriced_calls
+       FROM usage_ledger WHERE workspace_id = ? AND created_at >= ? GROUP BY provider`,
+      workspaceId,
+      monthStart(),
+    ).map((row) => ({
+      provider: row.provider,
+      tokensIn: row.tokens_in,
+      tokensOut: row.tokens_out,
+      costUsd: row.cost_usd,
+      unpricedCalls: row.unpriced_calls,
+    }));
   }
 }

@@ -41,7 +41,12 @@ export function BudgetTab() {
           Raise the limit below if you want replies to continue all month.
         </Notice>
       )}
-      <Card title="This month" hint={`AI usage for ${u.month}. Calculated from what Google reports for each request.`}>
+      {Boolean(u.unpricedCalls) && (
+        <Notice tone="signal" title="Some provider costs are not included in this estimate">
+          {u.unpricedCalls} AI call{u.unpricedCalls === 1 ? '' : 's'} did not include provider cost data. Those calls are tracked by tokens but are not counted toward this dollar limit; check Settings → AI and the provider dashboards for actual charges.
+        </Notice>
+      )}
+      <Card title="This month" hint={`AI usage for ${u.month}. Gemini costs use a model-price estimate; other provider charges are included only when the provider reports them.`}>
         <div>
           <div className="flex items-baseline justify-between gap-3">
             <span className="num text-3xl font-semibold">{money(u.spentUsd)}</span>

@@ -8,6 +8,7 @@ import type { ConnectionService } from './connections.ts';
 import type { LlmGateway } from './llm/index.ts';
 import type { NotificationService } from './notifications.ts';
 import type { UsageService } from './usage.ts';
+import type { AiProviderId } from '../config.ts';
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 const RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
@@ -77,7 +78,8 @@ export class WorkspaceService {
   /* ----------------------------------- reads ----------------------------------- */
 
   private view(w: WorkspaceRow, role?: Role) {
-    const brand = (parseJson<{ brand?: { name?: string; color?: string } }>(w.settings_json, {}).brand ?? {}) as { name?: string; color?: string };
+    const settings = parseJson<{ brand?: { name?: string; color?: string }; aiProvider?: AiProviderId | null }>(w.settings_json, {});
+    const brand = (settings.brand ?? {}) as { name?: string; color?: string };
     return {
       id: w.id,
       name: w.name,
@@ -86,6 +88,7 @@ export class WorkspaceService {
       website: w.website,
       timezone: w.timezone,
       aiTier: w.ai_tier,
+      aiProvider: settings.aiProvider ?? null,
       monthlyBudgetUsd: w.monthly_budget_usd,
       paused: Boolean(w.paused),
       ownGeminiKey: Boolean(w.gemini_key_enc),
@@ -221,6 +224,21 @@ export class WorkspaceService {
     }
     this.llm.forgetKey();
     this.audit.log({ workspaceId, actor, action: key ? 'workspace.ai_key_set' : 'workspace.ai_key_removed', target: { type: 'workspace', id: workspaceId } });
+    return this.get(workspaceId);
+  }
+
+  setAiProvider(workspaceId: string, provider: AiProviderId | null, actor: Actor) {
+    if (provider && !this.llm.isProviderAvailable(workspaceId, provider)) {
+      throw badRequest('That AI provider is not configured on the server.');
+    }
+    this.patchSettings(workspaceId, { aiProvider: provider });
+    this.audit.log({
+      workspaceId,
+      actor,
+      action: 'workspace.ai_provider_set',
+      target: { type: 'workspace', id: workspaceId },
+      detail: { provider: provider ?? 'auto' },
+    });
     return this.get(workspaceId);
   }
 

@@ -38,6 +38,9 @@ export interface LlmResponse {
   toolCalls: ToolCall[];
   usage: { tokensIn: number; tokensOut: number };
   model: string;
+  provider?: string;
+  /** Provider-reported USD charge, when the upstream response includes one. */
+  costUsd?: number;
   raw?: unknown;
   finishReason?: string;
 }

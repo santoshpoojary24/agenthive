@@ -1,10 +1,12 @@
-import type { Config } from '../../config.ts';
+import type { AiProviderConfig, AiProviderId, Config } from '../../config.ts';
 import { DEFAULT_ENDPOINTS } from '../../config.ts';
-import type { Db } from '../../db/index.ts';
+import { parseJson, type Db } from '../../db/index.ts';
 import type { SecretBox } from '../../lib/crypto.ts';
+import type { Fetcher } from '../../lib/http.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
+import { OpenAiCompatibleProvider } from './openai-compatible.ts';
 import { LlmError, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type Tier } from './types.ts';
 
 export * from './types.ts';
@@ -26,9 +28,16 @@ export interface LlmMeta {
   purpose: string;
 }
 
+interface RoutedProvider {
+  id: AiProviderId;
+  config: AiProviderConfig;
+  provider: LlmProvider;
+}
+
 export class LlmGateway {
   private providers = new Map<string, LlmProvider>();
   private factory: LlmProviderFactory;
+  private readonly injectedFactory: boolean;
 
   constructor(
     private readonly db: Db,
@@ -36,7 +45,9 @@ export class LlmGateway {
     private readonly config: Config,
     private readonly usage: UsageService,
     factory?: LlmProviderFactory,
+    private readonly fetcher: Fetcher = fetch,
   ) {
+    this.injectedFactory = Boolean(factory);
     this.factory =
       factory ??
       ((key) =>
@@ -68,31 +79,174 @@ export class LlmGateway {
 
   /** 'workspace' = the workspace's own key, 'platform' = server key, null = not configured */
   keySource(workspaceId: string): 'workspace' | 'platform' | null {
-    if (this.workspaceKey(workspaceId)) return 'workspace';
-    return this.factory(this.config.gemini.apiKey) ? 'platform' : null;
+    const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
+    const preferred = row ? parseJson<{ aiProvider?: AiProviderId | null }>(row.settings_json, {}).aiProvider : null;
+    if (this.workspaceKey(workspaceId) && (!preferred || preferred === 'google')) return 'workspace';
+    return this.providerChain(workspaceId).length ? 'platform' : null;
   }
 
   isConfigured(workspaceId: string): boolean {
-    return this.keySource(workspaceId) !== null;
+    return this.providerChain(workspaceId).length > 0;
   }
 
-  private providerFor(workspaceId: string): LlmProvider {
-    const key = this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
-    const cacheKey = key ?? '__none__';
+  private geminiProvider(key: string): LlmProvider {
+    const cacheKey = `google:${key}`;
     let p = this.providers.get(cacheKey);
     if (!p) {
       const created = this.factory(key);
-      if (!created) {
-        throw new AppError(
-          503,
-          'ai_not_configured',
-          'No Gemini API key is configured. Add one in Settings → AI (or set GEMINI_API_KEY on the server) so your AI team can think.',
-        );
-      }
+      if (!created) throw new AppError(503, 'ai_not_configured', 'Google Gemini is not configured.');
       p = created;
       this.providers.set(cacheKey, p);
     }
     return p;
+  }
+
+  private providerChain(workspaceId: string): RoutedProvider[] {
+    const googleKey = this.workspaceKey(workspaceId);
+    if (this.injectedFactory) {
+      const key = googleKey ?? this.config.gemini.apiKey;
+      const provider = this.factory(key);
+      if (!provider) return [];
+      const google = this.config.aiProviders.providers.find((p) => p.id === 'google')!;
+      return [{ id: 'google', config: google, provider }];
+    }
+
+    const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
+    const preferred = row ? parseJson<{ aiProvider?: AiProviderId | null }>(row.settings_json, {}).aiProvider : null;
+    const order = preferred && this.config.aiProviders.order.includes(preferred)
+      ? [preferred, ...this.config.aiProviders.order.filter((id) => id !== preferred)]
+      : googleKey
+        ? ['google' as AiProviderId, ...this.config.aiProviders.order.filter((id) => id !== 'google')]
+        : this.config.aiProviders.order;
+    const configured = new Map(this.config.aiProviders.providers.map((p) => [p.id, p]));
+    const chain: RoutedProvider[] = [];
+    for (const id of order) {
+      const providerConfig = configured.get(id);
+      const apiKey = id === 'google' ? googleKey ?? providerConfig?.apiKey : providerConfig?.apiKey;
+      if (!providerConfig || !apiKey) continue;
+      const provider =
+        id === 'google'
+          ? this.geminiProvider(apiKey)
+          : new OpenAiCompatibleProvider(providerConfig, this.fetcher);
+      chain.push({ id, config: providerConfig, provider });
+    }
+    return chain;
+  }
+
+  private providerFor(workspaceId: string): LlmProvider {
+    const provider = this.providerChain(workspaceId)[0]?.provider;
+    if (!provider) {
+      throw new AppError(
+        503,
+        'ai_not_configured',
+        'No AI API key is configured. Add provider keys in Render or add a Gemini key in Settings → AI.',
+      );
+    }
+    return provider;
+  }
+
+  providerIds(): AiProviderId[] {
+    const configured = new Map(this.config.aiProviders.providers.map((provider) => [provider.id, provider]));
+    return this.config.aiProviders.order.filter((id) =>
+      id === 'google'
+        ? Boolean(this.config.gemini.apiKey || configured.get(id)?.apiKey)
+        : Boolean(configured.get(id)?.apiKey),
+    );
+  }
+
+  isProviderAvailable(workspaceId: string, id: AiProviderId): boolean {
+    return (id === 'google' && Boolean(this.workspaceKey(workspaceId))) || this.providerIds().includes(id);
+  }
+
+  async providerStatus(workspaceId: string) {
+    const usage = new Map(this.usage.byProvider(workspaceId).map((row) => [row.provider, row]));
+    const configs = new Map(this.config.aiProviders.providers.map((provider) => [provider.id, provider]));
+    const preferred = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
+    const preferredProvider = preferred ? parseJson<{ aiProvider?: AiProviderId | null }>(preferred.settings_json, {}).aiProvider ?? null : null;
+    const order = preferredProvider && this.config.aiProviders.order.includes(preferredProvider)
+      ? [preferredProvider, ...this.config.aiProviders.order.filter((id) => id !== preferredProvider)]
+      : this.workspaceKey(workspaceId)
+        ? ['google' as AiProviderId, ...this.config.aiProviders.order.filter((id) => id !== 'google')]
+        : this.config.aiProviders.order;
+    const providers = await Promise.all(
+      order.map(async (id) => {
+        const provider = configs.get(id)!;
+        const configured = id === 'google' ? Boolean(this.config.gemini.apiKey || this.workspaceKey(workspaceId)) : Boolean(provider.apiKey);
+        const stats = usage.get(id);
+        return {
+          id,
+          name: provider.name,
+          model: id === 'google' ? this.config.gemini.models.balanced : provider.model,
+          configured,
+          preferred: preferredProvider === id,
+          quota: configured ? await this.liveQuota(provider) : { kind: 'not_configured' as const, message: 'Add this key in Render to enable the provider.' },
+          usage: {
+            tokensIn: stats?.tokensIn ?? 0,
+            tokensOut: stats?.tokensOut ?? 0,
+            costUsd: stats?.costUsd ?? 0,
+            unpricedCalls: stats?.unpricedCalls ?? 0,
+          },
+          dashboardUrl: provider.dashboardUrl,
+        };
+      }),
+    );
+    return { month: new Date().toISOString().slice(0, 7), preferredProvider, order, providers };
+  }
+
+  private async liveQuota(provider: AiProviderConfig) {
+    if (!provider.quotaEndpoint || !provider.apiKey) {
+      return { kind: 'not_supported' as const, message: 'Live quota is not available from this provider API. See the provider dashboard.' };
+    }
+    const url = provider.quotaEndpoint === 'openrouter'
+      ? `${provider.baseUrl}/key`
+      : `${provider.baseUrl}/usage`;
+    let response: Response;
+    try {
+      response = await this.fetcher(url, {
+        headers: {         authorization: `Bearer ${provider.apiKey}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      return { kind: 'error' as const, message: 'Could not reach the provider quota endpoint.' };
+    }
+    if (!response.ok) return { kind: 'error' as const, message: `Quota endpoint returned HTTP ${response.status}.` };
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await response.json()) as Record<string, unknown>;
+    } catch {
+      return { kind: 'error' as const, message: 'Provider returned an unreadable quota response.' };
+    }
+    const data = payload.data && typeof payload.data === 'object' ? (payload.data as Record<string, unknown>) : payload;
+    if (provider.quotaEndpoint === 'openrouter') {
+      const limit = this.finiteNumber(data.limit);
+      const remaining = this.finiteNumber(data.limit_remaining);
+      return limit !== undefined || remaining !== undefined
+        ? { kind: 'credits' as const, unit: 'USD', limit: limit ?? null, remaining: remaining ?? null, message: 'OpenRouter reports key credit limits in USD.' }
+        : { kind: 'not_reported' as const, message: 'OpenRouter did not report a credit limit for this key.' };
+    }
+    const free = data.free_tokens && typeof data.free_tokens === 'object' ? (data.free_tokens as Record<string, unknown>) : data;
+    const limit = this.firstNumber(free, ['limit_per_day', 'daily_limit']);
+    const remaining = this.firstNumber(free, ['remaining_today', 'remaining_tokens']);
+    const used = this.firstNumber(free, ['used_today']);
+    const reportedRemaining = remaining ?? (limit !== undefined && used !== undefined ? Math.max(0, limit - used) : undefined);
+    return limit !== undefined || reportedRemaining !== undefined
+      ? { kind: 'quota' as const, unit: 'tokens', limit: limit ?? null, remaining: reportedRemaining ?? null, message: 'xKiro reports its daily token quota.' }
+      : { kind: 'not_reported' as const, message: 'xKiro did not include token totals in its quota response.' };
+  }
+
+  private finiteNumber(value: unknown): number | undefined {
+    if (typeof value !== 'number' && typeof value !== 'string') return undefined;
+    if (typeof value === 'string' && !value.trim()) return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : undefined;
+  }
+
+  private firstNumber(record: Record<string, unknown>, keys: string[]): number | undefined {
+    for (const key of keys) {
+      const value = this.finiteNumber(record[key]);
+      if (value !== undefined) return value;
+    }
+    return undefined;
   }
 
   forgetKey(): void {
@@ -123,7 +277,7 @@ export class LlmGateway {
       // A provider without per-model probing: one ordinary call is the whole test.
       try {
         const r = await provider.generate({ system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced', maxOutputTokens: 16 });
-        return { keySource: source, ok: true, models: [{ model: r.model, ok: true }], suggestedTier: null, summary: 'Your AI key works.' };
+        return { keySource: source, ok: true, models: [{ model: `${r.provider ?? provider.name}/${r.model}`, ok: true }], suggestedTier: null, summary: 'Your selected AI provider works.' };
       } catch (e) {
         return { keySource: source, ok: false, models: [], suggestedTier: null, summary: e instanceof Error ? e.message : 'The AI did not answer.' };
       }
@@ -161,14 +315,23 @@ export class LlmGateway {
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
-    const provider = this.providerFor(meta.workspaceId);
-    let res: LlmResponse;
-    try {
-      res = await provider.generate(req);
-    } catch (e) {
-      if (e instanceof LlmError && e.kind === 'auth') this.providers.clear();
-      throw e;
+    const chain = this.providerChain(meta.workspaceId);
+    if (!chain.length) this.providerFor(meta.workspaceId);
+    let res: LlmResponse | undefined;
+    let routedVia: AiProviderId | undefined;
+    let lastError: unknown;
+    for (const item of chain) {
+      try {
+        res = await item.provider.generate(req);
+        routedVia = item.id;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof LlmError) || !['auth', 'rate_limit', 'unavailable'].includes(error.kind)) throw error;
+        if (error.kind === 'auth') this.providers.clear();
+      }
     }
+    if (!res || !routedVia) throw lastError ?? new LlmError('No configured AI provider could answer.', 'unavailable');
     const costUsd = this.usage.record({
       workspaceId: meta.workspaceId,
       agentId: meta.agentId,
@@ -176,6 +339,8 @@ export class LlmGateway {
       runId: meta.runId,
       purpose: meta.purpose,
       model: res.model,
+      provider: res.provider ?? routedVia,
+      costUsd: res.costUsd,
       tokensIn: res.usage.tokensIn,
       tokensOut: res.usage.tokensOut,
     });
@@ -183,16 +348,13 @@ export class LlmGateway {
   }
 
   supportsEmbeddings(workspaceId: string): boolean {
-    try {
-      return typeof this.providerFor(workspaceId).embed === 'function';
-    } catch {
-      return false;
-    }
+    const provider = this.googleProviderFor(workspaceId);
+    return Boolean(provider && typeof provider.embed === 'function');
   }
 
   async embed(meta: LlmMeta, texts: string[], kind: 'document' | 'query') {
-    const provider = this.providerFor(meta.workspaceId);
-    if (!provider.embed) return null;
+    const provider = this.googleProviderFor(meta.workspaceId);
+    if (!provider?.embed) return null;
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
     const out = await provider.embed(texts, kind);
     this.usage.record({
@@ -200,9 +362,17 @@ export class LlmGateway {
       agentId: meta.agentId,
       purpose: meta.purpose,
       model: out.model,
+      provider: 'google',
       tokensIn: out.tokens,
       tokensOut: 0,
     });
     return out;
+  }
+
+  private googleProviderFor(workspaceId: string): LlmProvider | null {
+    const key = this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
+    if (!key) return null;
+    if (this.injectedFactory) return this.factory(key);
+    return this.geminiProvider(key);
   }
 }
