@@ -224,12 +224,12 @@ export function AiTab() {
       </form>
       {source !== 'none' && (
         <Card
-          title="Test my key"
-          hint="Sends a small test request to the selected provider. Google checks each configured Gemini model. Test requests may consume provider quota and are excluded from workspace usage totals."
+          title="Test my Gemini key"
+          hint="Tests the workspace Gemini key, or the server Gemini key if no workspace key is saved. It checks configured Gemini models only; other provider keys are not tested. Test requests may consume Google quota and are excluded from workspace usage totals."
           footer={
             admin && (
               <Button variant="secondary" icon={<Zap size={15} />} loading={runTest.isPending} onClick={() => runTest.mutate(undefined as never)}>
-                Test my key
+                Test Gemini key
               </Button>
             )
           }

@@ -102,7 +102,7 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     }),
   );
 
-  // "Test my key": one tiny question to each model. Admin only, and slowed down because each call is a real (tiny) request.
+  // "Test my Gemini key": one tiny question to each Gemini model. Admin-only and slowed down because each call is real.
   const aiTestHits = new Map<string, number[]>();
   r.post(
     '/ai/test',

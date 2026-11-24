@@ -70,6 +70,6 @@ Tracked AgentHive usage is workspace-scoped; it does not include activity from o
 
 Paid models are allowed. A provider may charge for a selected model even when its API key is configured successfully. Check the provider's pricing and dashboard before using paid models.
 
-AgentHive records token counts for successful requests. It uses Google's model pricing for Gemini estimates and records OpenRouter's reported USD cost when available. Other providers are marked **unpriced** because their charges are not normalized by AgentHive; those calls are not included in AgentHive's dollar budget estimate. The budget page warns when this happens. Provider dashboards remain authoritative for actual charges. The small request from **Test my key** can consume provider quota and is excluded from workspace usage totals.
+AgentHive records token counts for successful requests. It uses Google's model pricing for Gemini estimates and records OpenRouter's reported USD cost when available. Other providers are marked **unpriced** because their charges are not normalized by AgentHive; those calls are not included in AgentHive's dollar budget estimate. The budget page warns when this happens. Provider dashboards remain authoritative for actual charges. **Test my Gemini key** tests Gemini only; its small requests can consume Google quota and are excluded from workspace usage totals.
 
 Voice calls and semantic embeddings still require a Google Gemini key. The other providers are used for text and tool calls.

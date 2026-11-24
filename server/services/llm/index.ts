@@ -267,17 +267,27 @@ export class LlmGateway {
   }
 
   /**
-   * "Test my key": asks each model one tiny question and says which ones answered, so a person with a free key can see
-   * why something fails and what to do, instead of "busy".
+   * Tests the Gemini key only. It asks each Gemini model one tiny question so a person can see why a model fails.
    */
   async diagnose(workspaceId: string): Promise<KeyDiagnosis> {
-    const provider = this.providerFor(workspaceId);
-    const source = this.keySource(workspaceId);
+    const workspaceKey = this.workspaceKey(workspaceId);
+    const key = workspaceKey ?? this.config.gemini.apiKey;
+    const source = workspaceKey ? 'workspace' : key ? 'platform' : null;
+    if (!key) {
+      return {
+        keySource: null,
+        ok: false,
+        models: [],
+        suggestedTier: null,
+        summary: 'No Gemini API key is configured. Add one below or set GOOGLE_KEY in the server environment.',
+      };
+    }
+    const provider = this.geminiProvider(key);
     if (!provider.probe || !provider.modelsToProbe) {
-      // A provider without per-model probing: one ordinary call is the whole test.
+      // Test factories may not support probing individual Gemini models.
       try {
         const r = await provider.generate({ system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced', maxOutputTokens: 16 });
-        return { keySource: source, ok: true, models: [{ model: `${r.provider ?? provider.name}/${r.model}`, ok: true }], suggestedTier: null, summary: 'Your selected AI provider works.' };
+        return { keySource: source, ok: true, models: [{ model: r.model, ok: true }], suggestedTier: null, summary: 'Your Gemini key works.' };
       } catch (e) {
         return { keySource: source, ok: false, models: [], suggestedTier: null, summary: e instanceof Error ? e.message : 'The AI did not answer.' };
       }

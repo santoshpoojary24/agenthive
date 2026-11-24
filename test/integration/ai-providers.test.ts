@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import type { AiProviderConfig } from '../../server/config.ts';
+import type { AiProviderConfig, Config } from '../../server/config.ts';
 import { createHarness, type Client, type Harness } from '../helpers/harness.ts';
 
 const provider = (id: AiProviderConfig['id'], apiKey: string): AiProviderConfig => {
@@ -16,6 +16,16 @@ const provider = (id: AiProviderConfig['id'], apiKey: string): AiProviderConfig 
   };
   return { id, apiKey, ...details[id] };
 };
+
+const geminiConfig = (apiKey: string | undefined): Config['gemini'] => ({
+  apiKey,
+  models: { smart: 'gemini-smart-test', balanced: 'gemini-balanced-test', economy: 'gemini-economy-test' },
+  fallbackModels: ['gemini-fallback-test-1', 'gemini-fallback-test-2', 'gemini-fallback-test-3', 'gemini-fallback-test-4'],
+  embeddingModel: 'gemini-embedding-test',
+  liveModel: 'gemini-live-test',
+  videoModel: 'gemini-video-test',
+  liveUrl: 'wss://example.test/gemini',
+});
 
 describe('AI provider settings', () => {
   let h: Harness;
@@ -72,6 +82,80 @@ describe('AI provider settings', () => {
   it('does not expose provider configuration to unrelated accounts', async () => {
     const { client } = await h.signup();
     assert.equal((await client.get(w('/ai/providers')).then((result) => result.status)), 404);
+  });
+});
+
+describe('Gemini-only key test', () => {
+  it('tests the Gemini key even when another provider is selected', async () => {
+    let directRequests = 0;
+    const h = await createHarness({
+      realGemini: true,
+      fetcher: async () => {
+        directRequests++;
+        return new Response(JSON.stringify({
+          model: 'cohere-test',
+          choices: [{ message: { content: 'Done.' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 3, completion_tokens: 1 },
+        }), { status: 200 });
+      },
+      overrides: {
+        gemini: geminiConfig('gemini-key-for-test'),
+        aiProviders: {
+          order: ['cohere', 'google'],
+          providers: [
+            provider('cohere', 'cohere-secret-for-test'),
+            provider('google', 'google-server-key-for-test'),
+          ],
+        },
+      },
+    });
+    try {
+      h.world.geminiKeys.add('gemini-key-for-test');
+      const { client, w } = await h.workspace();
+      assert.equal((await client.put(w('/ai/provider'), { provider: 'cohere' })).status, 200);
+
+      const response = await client.post(w('/ai/test'));
+
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.result.keySource, 'platform');
+      assert.equal(response.body.result.ok, true);
+      assert.equal(response.body.result.models.length, 7);
+      assert.equal(directRequests, 0, 'the selected non-Gemini provider is never called');
+      assert.ok(h.world.to('gemini').length > 0, 'Gemini receives the test requests');
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('does not test another provider when no Gemini key is configured', async () => {
+    let directRequests = 0;
+    const h = await createHarness({
+      realProviders: true,
+      fetcher: async () => {
+        directRequests++;
+        return new Response('{}', { status: 200 });
+      },
+      overrides: {
+        gemini: geminiConfig(undefined),
+        aiProviders: {
+          order: ['cohere'],
+          providers: [provider('cohere', 'cohere-secret-for-test')],
+        },
+      },
+    });
+    try {
+      const { client, w } = await h.workspace();
+
+      const response = await client.post(w('/ai/test'));
+
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.result.keySource, null);
+      assert.equal(response.body.result.ok, false);
+      assert.match(response.body.result.summary, /No Gemini API key is configured/);
+      assert.equal(directRequests, 0);
+    } finally {
+      await h.close();
+    }
   });
 });
 
