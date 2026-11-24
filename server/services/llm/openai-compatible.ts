@@ -91,7 +91,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.name = provider.id;
   }
 
-  async generate(req: LlmRequest): Promise<LlmResponse> {
+  async generate(req: LlmRequest, timeoutMs = 120_000): Promise<LlmResponse> {
     const body: Record<string, unknown> = {
       model: this.provider.model,
       messages: openAiMessages(req.system, req.messages),
@@ -119,7 +119,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
           accept: 'application/json',
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new LlmError(`${this.provider.name} could not be reached.`, 'unavailable');

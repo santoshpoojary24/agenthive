@@ -4,15 +4,16 @@ import type { AiProviderConfig, Config } from '../../server/config.ts';
 import { createHarness, type Client, type Harness } from '../helpers/harness.ts';
 
 const provider = (id: AiProviderConfig['id'], apiKey: string): AiProviderConfig => {
+  const models = (model: string) => ({ smart: `${model}-smart`, balanced: model, economy: `${model}-economy` });
   const details: Record<AiProviderConfig['id'], Omit<AiProviderConfig, 'id' | 'apiKey'>> = {
-    google: { name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-test', dashboardUrl: 'https://aistudio.google.com/rate-limit' },
-    agnes: { name: 'Agnes AI', baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-test', dashboardUrl: 'https://platform.agnes-ai.com' },
-    blaze: { name: 'BlazeAPI', baseUrl: 'https://api.blazeapi.org/paid/v1', model: 'blaze-test', dashboardUrl: 'https://blazeapi.org' },
-    cohere: { name: 'Cohere', baseUrl: 'https://api.cohere.ai/compatibility/v1', model: 'cohere-test', dashboardUrl: 'https://dashboard.cohere.com' },
-    nvidia: { name: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'nvidia-test', dashboardUrl: 'https://build.nvidia.com' },
-    openrouter: { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter-test', dashboardUrl: 'https://openrouter.ai/settings/keys', quotaEndpoint: 'openrouter' },
-    requesty: { name: 'Requesty', baseUrl: 'https://router.requesty.ai/v1', model: 'requesty-test', dashboardUrl: 'https://requesty.ai' },
-    xkiro: { name: 'xKiro', baseUrl: 'https://api.xkiro.com/v1', model: 'xkiro-test', dashboardUrl: 'https://xkiro.com', quotaEndpoint: 'xkiro' },
+    google: { name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-test', models: models('gemini-test'), dashboardUrl: 'https://aistudio.google.com/rate-limit' },
+    agnes: { name: 'Agnes AI', baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-test', models: models('agnes-test'), dashboardUrl: 'https://platform.agnes-ai.com' },
+    blaze: { name: 'BlazeAPI', baseUrl: 'https://api.blazeapi.org/paid/v1', model: 'blaze-test', models: models('blaze-test'), dashboardUrl: 'https://blazeapi.org' },
+    cohere: { name: 'Cohere', baseUrl: 'https://api.cohere.ai/compatibility/v1', model: 'cohere-test', models: models('cohere-test'), dashboardUrl: 'https://dashboard.cohere.com' },
+    nvidia: { name: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'nvidia-test', models: models('nvidia-test'), dashboardUrl: 'https://build.nvidia.com' },
+    openrouter: { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter-test', models: models('openrouter-test'), dashboardUrl: 'https://openrouter.ai/settings/keys', quotaEndpoint: 'openrouter' },
+    requesty: { name: 'Requesty', baseUrl: 'https://router.requesty.ai/v1', model: 'requesty-test', models: models('requesty-test'), dashboardUrl: 'https://requesty.ai' },
+    xkiro: { name: 'xKiro', baseUrl: 'https://api.xkiro.com/v1', model: 'xkiro-test', models: models('xkiro-test'), dashboardUrl: 'https://xkiro.com', quotaEndpoint: 'xkiro' },
   };
   return { id, apiKey, ...details[id] };
 };
@@ -31,6 +32,7 @@ describe('AI provider settings', () => {
   let h: Harness;
   let client: Client;
   let w: (path: string) => string;
+  let directRequests = 0;
 
   before(async () => {
     const fetcher: typeof fetch = async (input) => {
@@ -40,6 +42,15 @@ describe('AI provider settings', () => {
       }
       if (url.endsWith('/usage')) {
         return new Response(JSON.stringify({ free_tokens: { limit_per_day: 5_000_000, used_today: 250_000 } }), { status: 200 });
+      }
+      if (url.endsWith('/chat/completions')) {
+        directRequests++;
+        if (url.includes('openrouter.ai')) return new Response('invalid key', { status: 401 });
+        return new Response(JSON.stringify({
+          model: 'xkiro-test',
+          choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 3, completion_tokens: 1 },
+        }), { status: 200 });
       }
       throw new Error(`Unexpected provider request: ${url}`);
     };
@@ -83,11 +94,29 @@ describe('AI provider settings', () => {
     const { client } = await h.signup();
     assert.equal((await client.get(w('/ai/providers')).then((result) => result.status)), 404);
   });
+
+  it('tests every configured provider independently without exposing keys', async () => {
+    directRequests = 0;
+    const response = await client.post(w('/ai/test'));
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const result = response.body.result;
+    assert.equal(result.ok, false);
+    assert.equal(result.providers.length, 3);
+    assert.equal(result.providers.find((item: any) => item.provider === 'google').ok, true);
+    assert.equal(result.providers.find((item: any) => item.provider === 'openrouter').ok, false);
+    assert.equal(result.providers.find((item: any) => item.provider === 'xkiro').ok, true);
+    assert.equal(directRequests, 2, 'each configured direct provider receives one request');
+    const serialized = JSON.stringify(result);
+    assert.doesNotMatch(serialized, /google-secret-for-test|openrouter-secret-for-test|xkiro-secret-for-test/);
+  });
 });
 
-describe('Gemini-only key test', () => {
-  it('tests the Gemini key even when another provider is selected', async () => {
+describe('all-provider key test', () => {
+  it('tests Gemini and other configured keys regardless of the preferred provider', async () => {
     let directRequests = 0;
+    const workspaceGeminiKey = 'AQ.WorkspaceKeyForTesting0123456789abcdefghijklmnop';
+    const serverGeminiKey = 'AQ.ServerKeyForTesting0123456789abcdefghijklmnop';
     const h = await createHarness({
       realGemini: true,
       fetcher: async () => {
@@ -99,41 +128,52 @@ describe('Gemini-only key test', () => {
         }), { status: 200 });
       },
       overrides: {
-        gemini: geminiConfig('gemini-key-for-test'),
+        gemini: geminiConfig(serverGeminiKey),
         aiProviders: {
           order: ['cohere', 'google'],
           providers: [
             provider('cohere', 'cohere-secret-for-test'),
-            provider('google', 'google-server-key-for-test'),
+            provider('google', serverGeminiKey),
           ],
         },
       },
     });
     try {
-      h.world.geminiKeys.add('gemini-key-for-test');
+      h.world.geminiKeys.add(workspaceGeminiKey);
+      h.world.geminiKeys.add(serverGeminiKey);
       const { client, w } = await h.workspace();
       assert.equal((await client.put(w('/ai/provider'), { provider: 'cohere' })).status, 200);
+      assert.equal((await client.put(w('/ai-key'), { key: workspaceGeminiKey })).status, 200);
 
       const response = await client.post(w('/ai/test'));
 
       assert.equal(response.status, 200, JSON.stringify(response.body));
-      assert.equal(response.body.result.keySource, 'platform');
       assert.equal(response.body.result.ok, true);
-      assert.equal(response.body.result.models.length, 7);
-      assert.equal(directRequests, 0, 'the selected non-Gemini provider is never called');
+      const google = response.body.result.providers.filter((item: any) => item.provider === 'google');
+      const cohere = response.body.result.providers.find((item: any) => item.provider === 'cohere');
+      assert.equal(google.length, 2, 'distinct workspace and server Google keys are both tested');
+      assert.deepEqual(google.map((item: any) => item.keySource).sort(), ['server', 'workspace']);
+      assert.ok(google.every((item: any) => item.ok && item.models.length === 7));
+      assert.equal(cohere.ok, true);
+      assert.equal(directRequests, 1, 'the preferred provider is tested independently');
       assert.ok(h.world.to('gemini').length > 0, 'Gemini receives the test requests');
+      assert.doesNotMatch(JSON.stringify(response.body), /WorkspaceKeyForTesting|ServerKeyForTesting|cohere-secret-for-test/);
     } finally {
       await h.close();
     }
   });
 
-  it('does not test another provider when no Gemini key is configured', async () => {
+  it('still tests configured direct providers when no Gemini key is configured', async () => {
     let directRequests = 0;
     const h = await createHarness({
       realProviders: true,
       fetcher: async () => {
         directRequests++;
-        return new Response('{}', { status: 200 });
+        return new Response(JSON.stringify({
+          model: 'cohere-test',
+          choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 3, completion_tokens: 1 },
+        }), { status: 200 });
       },
       overrides: {
         gemini: geminiConfig(undefined),
@@ -149,10 +189,10 @@ describe('Gemini-only key test', () => {
       const response = await client.post(w('/ai/test'));
 
       assert.equal(response.status, 200, JSON.stringify(response.body));
-      assert.equal(response.body.result.keySource, null);
-      assert.equal(response.body.result.ok, false);
-      assert.match(response.body.result.summary, /No Gemini API key is configured/);
-      assert.equal(directRequests, 0);
+      assert.equal(response.body.result.ok, true);
+      assert.equal(response.body.result.providers.length, 1);
+      assert.equal(response.body.result.providers[0].provider, 'cohere');
+      assert.equal(directRequests, 1);
     } finally {
       await h.close();
     }
@@ -164,10 +204,12 @@ describe('AI provider fallback', () => {
   let workspaceId: string;
   let directRequests = 0;
   let directFails = true;
+  const requestedModels: string[] = [];
 
   before(async () => {
-    const fetcher: typeof fetch = async () => {
+    const fetcher: typeof fetch = async (_input, init) => {
       directRequests++;
+      requestedModels.push(JSON.parse(String(init?.body)).model);
       return directFails
         ? new Response(JSON.stringify({ error: { message: 'rate limited' } }), { status: 429 })
         : new Response(JSON.stringify({
@@ -235,5 +277,16 @@ describe('AI provider fallback', () => {
     );
     assert.equal(result.provider, 'google');
     assert.equal(directRequests, before);
+  });
+
+  it('uses the selected thinking-level model for direct providers', async () => {
+    directFails = false;
+    h.svc.workspaces.patchSettings(workspaceId, { aiProvider: null });
+    const result = await h.svc.llm.generate(
+      { workspaceId, purpose: 'provider-smart-tier-test' },
+      { system: 'Reply briefly.', messages: [{ role: 'user', text: 'hello' }], tier: 'smart', maxOutputTokens: 16 },
+    );
+    assert.equal(result.provider, 'cohere');
+    assert.equal(requestedModels.at(-1), 'cohere-test-smart');
   });
 });

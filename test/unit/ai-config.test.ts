@@ -17,11 +17,18 @@ describe('AI provider configuration', () => {
         OPENROUTER_KEY: 'openrouter-test-key',
         AI_PROVIDER_ORDER: 'openrouter,google,agnes',
         OPENROUTER_MODEL: 'provider/model',
+        OPENROUTER_MODEL_SMART: 'provider/smart-model',
+        OPENROUTER_MODEL_ECONOMY: 'provider/economy-model',
       } as NodeJS.ProcessEnv, { dataDir, appSecret: 'test-app-secret-that-is-long-enough-123' });
 
       assert.equal(config.gemini.apiKey, 'google-test-key');
       assert.deepEqual(config.aiProviders.order, ['openrouter', 'google', 'agnes']);
       assert.equal(config.aiProviders.providers.find((provider) => provider.id === 'openrouter')?.model, 'provider/model');
+      assert.deepEqual(config.aiProviders.providers.find((provider) => provider.id === 'openrouter')?.models, {
+        smart: 'provider/smart-model',
+        balanced: 'provider/model',
+        economy: 'provider/economy-model',
+      });
       assert.equal(config.aiProviders.providers.find((provider) => provider.id === 'agnes')?.apiKey, 'agnes-test-key');
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });

@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, KeyRound, Trash2, XCircle, Zap } from 'lucide-react';
 import { useWs } from '../../lib/session';
 import { useAction, useWQuery } from '../../lib/query';
-import { Button, ErrorState, Field, Input, Loading, Notice, Radio } from '../../ui/kit';
+import { Button, ErrorState, Field, Input, Loading, Notice, Radio, Select } from '../../ui/kit';
 import { useConfirm } from '../../ui/overlay';
 import { Card, ReadOnlyNotice } from './shared';
 
 const TIERS: { value: 'smart' | 'balanced' | 'economy'; title: string; hint: string }[] = [
-  { value: 'smart', title: 'Smartest', hint: 'Uses the configured smart Gemini model. Google may require a paid plan; unavailable Gemini models fall back automatically.' },
-  { value: 'balanced', title: 'Balanced', hint: 'Uses the configured balanced Gemini model. This is the default level for most conversations.' },
-  { value: 'economy', title: 'Fastest and cheapest', hint: 'Uses the configured economy Gemini model for simpler, repetitive requests.' },
+  { value: 'smart', title: 'Smartest', hint: 'Uses the Smart model configured for the selected provider. Google may require a paid plan.' },
+  { value: 'balanced', title: 'Balanced', hint: 'Uses the Balanced model, or the provider default when no tier-specific model is configured.' },
+  { value: 'economy', title: 'Fastest and cheapest', hint: 'Uses the Economy model configured for the selected provider when available.' },
 ];
 
 interface AiProviderStatus {
@@ -34,6 +34,23 @@ interface AiProviderStatusResponse {
   preferredProvider: string | null;
   order: string[];
   providers: AiProviderStatus[];
+}
+
+interface AiProviderTest {
+  provider: string;
+  name: string;
+  keySource: 'workspace' | 'server';
+  inFallbackOrder: boolean;
+  ok: boolean;
+  models: { model: string; ok: boolean; reason?: string; kind?: string }[];
+  suggestedTier: 'smart' | 'balanced' | 'economy' | null;
+  summary: string;
+}
+
+interface AiKeyTestResult {
+  ok: boolean;
+  providers: AiProviderTest[];
+  summary: string;
 }
 
 const formatTokens = (value: number) => new Intl.NumberFormat().format(value);
@@ -68,7 +85,17 @@ export function AiTab() {
       refresh();
     },
   });
-  const saveTier = useAction(() => api.patch('/', { aiTier: tier }), { success: 'Saved.', onSuccess: () => refresh() });
+  const saveTier = useAction(
+    (nextTier: 'smart' | 'balanced' | 'economy') => api.patch('/', { aiTier: nextTier }),
+    {
+      success: 'Saved.',
+      invalidate: ['/ai/providers'],
+      onSuccess: (_result, nextTier) => {
+        setTier(nextTier);
+        refresh();
+      },
+    },
+  );
   const saveProvider = useAction((provider: string | null) => api.put('/ai/provider', { provider }), {
     success: 'Provider preference saved.',
     invalidate: ['/ai/providers'],
@@ -77,8 +104,8 @@ export function AiTab() {
       refresh();
     },
   });
-  const [test, setTest] = useState<null | { ok: boolean; summary: string; suggestedTier: 'smart' | 'balanced' | 'economy' | null; models: { model: string; ok: boolean; reason?: string }[] }>(null);
-  const runTest = useAction(() => api.post<{ result: NonNullable<typeof test> }>('/ai/test'), { onSuccess: (r: any) => setTest(r.result) });
+  const [test, setTest] = useState<AiKeyTestResult | null>(null);
+  const runTest = useAction(() => api.post<{ result: AiKeyTestResult }>('/ai/test'), { onSuccess: (r) => setTest(r.result) });
 
   const source = ws.aiKeySource;
   const providerRows = providerStatus.data?.providers ?? [];
@@ -118,16 +145,17 @@ export function AiTab() {
             {admin && (
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                 <Field label="Preferred provider" hint="If unavailable, AgentHive continues through the server fallback order.">
-                  <select
-                    className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand/50"
+                  <Select
+                    className="w-full sm:min-w-[17rem]"
                     value={selectedProvider ?? ''}
                     onChange={(e) => setSelectedProvider(e.target.value || null)}
+                    aria-label="Preferred provider"
                   >
                     <option value="">Automatic (server order)</option>
                     {providerStatus.data!.providers.filter((provider) => provider.configured).map((provider) => (
                       <option key={provider.id} value={provider.id}>{provider.name}</option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
                 <Button
                   variant="primary"
@@ -222,57 +250,71 @@ export function AiTab() {
           </Field>
         </Card>
       </form>
-      {source !== 'none' && (
-        <Card
-          title="Test my Gemini key"
-          hint="Tests the workspace Gemini key, or the server Gemini key if no workspace key is saved. It checks configured Gemini models only; other provider keys are not tested. Test requests may consume Google quota and are excluded from workspace usage totals."
-          footer={
-            admin && (
-              <Button variant="secondary" icon={<Zap size={15} />} loading={runTest.isPending} onClick={() => runTest.mutate(undefined as never)}>
-                Test Gemini key
-              </Button>
-            )
-          }
-        >
-          {test ? (
-            <div className="space-y-3" data-testid="key-test-result">
-              <Notice tone={test.ok ? 'ok' : 'signal'} title={test.ok ? 'Your key works' : 'Your key cannot be used yet'}>
-                {test.summary}
-              </Notice>
-              <ul className="space-y-1.5 text-sm">
-                {test.models.map((m) => (
-                  <li key={m.model} className="flex items-start gap-2">
-                    {m.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-danger" />}
-                    <span>
-                      <span className="font-mono text-xs">{m.model}</span>
-                      {!m.ok && m.reason && <span className="block text-xs text-muted">{m.reason}</span>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {test.suggestedTier && admin && (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    setTier(test.suggestedTier!);
-                    api.patch('/', { aiTier: test.suggestedTier }).then(() => refresh());
-                  }}
-                >
-                  Switch to {test.suggestedTier}
-                </Button>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-muted">Not tested yet.</p>
-          )}
-        </Card>
-      )}
       <Card
-        title="Default thinking level"
-        hint="Each employee can override this on their own profile. This level selects among Gemini models; other providers use the model configured in Render."
+        title="Test all provider keys"
+        hint="Tests each configured provider with a short request. Gemini checks its configured models; other providers check their Balanced model. A failed provider does not fall back to another during this test. Requests may consume quota or incur charges and are excluded from workspace usage totals."
         footer={
           admin && (
-            <Button variant="primary" loading={saveTier.isPending} disabled={tier === ws.aiTier} onClick={() => saveTier.mutate()}>
+            <Button variant="secondary" icon={<Zap size={15} />} loading={runTest.isPending} onClick={() => runTest.mutate(undefined as never)}>
+              Test all keys
+            </Button>
+          )
+        }
+      >
+        {test ? (
+          <div className="space-y-3" data-testid="key-test-result">
+            <Notice
+              tone={test.ok ? 'ok' : 'signal'}
+              title={test.providers.length === 0 ? 'No provider keys found' : test.ok ? 'All configured provider keys passed' : 'Some provider keys need attention'}
+            >
+              {test.summary}
+            </Notice>
+            <ul className="space-y-3">
+              {test.providers.map((provider) => (
+                <li key={`${provider.provider}:${provider.keySource}`} className="rounded-md border border-line bg-panel2 p-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span>{provider.name}</span>
+                    <span className={provider.ok ? 'rounded-full bg-ok/10 px-2 py-0.5 text-xs text-ok' : 'rounded-full bg-danger/10 px-2 py-0.5 text-xs text-danger'}>
+                      {provider.ok ? 'Passed' : 'Failed'}
+                    </span>
+                    <span className="text-xs text-muted">{provider.keySource === 'workspace' ? 'Workspace Gemini key' : 'Server key'}</span>
+                    {!provider.inFallbackOrder && <span className="text-xs text-signal">Not in provider order</span>}
+                  </div>
+                  <p className="mt-1 text-sm text-muted">{provider.summary}</p>
+                  <ul className="mt-2 space-y-1">
+                    {provider.models.map((model) => (
+                      <li key={model.model} className="flex items-start gap-2 text-xs">
+                        {model.ok ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-ok" /> : <XCircle size={14} className="mt-0.5 shrink-0 text-danger" />}
+                        <span>
+                          <span className="font-mono">{model.model}</span>
+                          {!model.ok && model.reason && <span className="block text-muted">{model.reason}</span>}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {provider.suggestedTier && admin && (
+                    <Button
+                      className="mt-2"
+                      variant="primary"
+                      onClick={() => saveTier.mutate(provider.suggestedTier!)}
+                    >
+                      Switch to {provider.suggestedTier}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Not tested yet.</p>
+        )}
+      </Card>
+      <Card
+        title="Default thinking level"
+        hint="Each employee can override this. Gemini uses its configured tier models; other providers use *_MODEL_SMART, *_MODEL_BALANCED or *_MODEL_ECONOMY from Render, falling back to that provider's *_MODEL when a tier override is unset."
+        footer={
+          admin && (
+            <Button variant="primary" loading={saveTier.isPending} disabled={tier === ws.aiTier} onClick={() => saveTier.mutate(tier)}>
               Save
             </Button>
           )

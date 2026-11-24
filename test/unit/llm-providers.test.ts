@@ -21,6 +21,7 @@ const config = (id: AiProviderConfig['id']): AiProviderConfig => ({
   apiKey: 'secret-for-test-only',
   baseUrl: 'https://provider.example/v1',
   model: 'model-test',
+  models: { smart: 'model-test-smart', balanced: 'model-test', economy: 'model-test-economy' },
   dashboardUrl: 'https://provider.example',
 });
 

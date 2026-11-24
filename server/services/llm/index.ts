@@ -7,18 +7,9 @@ import { AppError } from '../../lib/errors.ts';
 import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
 import { OpenAiCompatibleProvider } from './openai-compatible.ts';
-import { LlmError, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type Tier } from './types.ts';
+import { LlmError, type KeyDiagnosis, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type ProviderKeyDiagnosis, type Tier } from './types.ts';
 
 export * from './types.ts';
-
-export interface KeyDiagnosis {
-  keySource: 'workspace' | 'platform' | null;
-  ok: boolean;
-  models: { model: string; ok: boolean; reason?: string; kind?: string }[];
-  /** A level the key can actually use, when the current one is not available. */
-  suggestedTier: Tier | null;
-  summary: string;
-}
 
 export interface LlmMeta {
   workspaceId: string;
@@ -101,7 +92,7 @@ export class LlmGateway {
     return p;
   }
 
-  private providerChain(workspaceId: string): RoutedProvider[] {
+  private providerChain(workspaceId: string, tier: Tier = 'balanced'): RoutedProvider[] {
     const googleKey = this.workspaceKey(workspaceId);
     if (this.injectedFactory) {
       const key = googleKey ?? this.config.gemini.apiKey;
@@ -124,11 +115,12 @@ export class LlmGateway {
       const providerConfig = configured.get(id);
       const apiKey = id === 'google' ? googleKey ?? providerConfig?.apiKey : providerConfig?.apiKey;
       if (!providerConfig || !apiKey) continue;
+      const routedConfig = id === 'google' ? providerConfig : { ...providerConfig, model: providerConfig.models[tier] };
       const provider =
         id === 'google'
           ? this.geminiProvider(apiKey)
-          : new OpenAiCompatibleProvider(providerConfig, this.fetcher);
-      chain.push({ id, config: providerConfig, provider });
+          : new OpenAiCompatibleProvider(routedConfig, this.fetcher);
+      chain.push({ id, config: routedConfig, provider });
     }
     return chain;
   }
@@ -163,6 +155,7 @@ export class LlmGateway {
     const configs = new Map(this.config.aiProviders.providers.map((provider) => [provider.id, provider]));
     const preferred = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
     const preferredProvider = preferred ? parseJson<{ aiProvider?: AiProviderId | null }>(preferred.settings_json, {}).aiProvider ?? null : null;
+    const tier = this.defaultTier(workspaceId);
     const order = preferredProvider && this.config.aiProviders.order.includes(preferredProvider)
       ? [preferredProvider, ...this.config.aiProviders.order.filter((id) => id !== preferredProvider)]
       : this.workspaceKey(workspaceId)
@@ -176,7 +169,7 @@ export class LlmGateway {
         return {
           id,
           name: provider.name,
-          model: id === 'google' ? this.config.gemini.models.balanced : provider.model,
+          model: id === 'google' ? this.config.gemini.models[tier] : provider.models[tier],
           configured,
           preferred: preferredProvider === id,
           quota: configured ? await this.liveQuota(provider) : { kind: 'not_configured' as const, message: 'Add this key in Render to enable the provider.' },
@@ -266,33 +259,113 @@ export class LlmGateway {
     }
   }
 
-  /**
-   * Tests the Gemini key only. It asks each Gemini model one tiny question so a person can see why a model fails.
-   */
+  /** Tests every configured provider key independently, without using the normal fallback chain. */
   async diagnose(workspaceId: string): Promise<KeyDiagnosis> {
     const workspaceKey = this.workspaceKey(workspaceId);
-    const key = workspaceKey ?? this.config.gemini.apiKey;
-    const source = workspaceKey ? 'workspace' : key ? 'platform' : null;
-    if (!key) {
-      return {
-        keySource: null,
-        ok: false,
-        models: [],
-        suggestedTier: null,
-        summary: 'No Gemini API key is configured. Add one below or set GOOGLE_KEY in the server environment.',
-      };
-    }
+    const configured = new Map(this.config.aiProviders.providers.map((provider) => [provider.id, provider]));
+    const serverGoogleKey = this.config.gemini.apiKey || configured.get('google')?.apiKey;
+    const googleKeys: { key: string; keySource: ProviderKeyDiagnosis['keySource'] }[] = [];
+    if (workspaceKey) googleKeys.push({ key: workspaceKey, keySource: 'workspace' });
+    if (serverGoogleKey && !googleKeys.some(({ key }) => key === serverGoogleKey)) googleKeys.push({ key: serverGoogleKey, keySource: 'server' });
+    const ids = [...new Set([...this.config.aiProviders.order, ...this.config.aiProviders.providers.map((provider) => provider.id)])];
+    if (googleKeys.length && !ids.includes('google')) ids.unshift('google');
+    const results = await Promise.all(
+      ids.flatMap((id): Promise<ProviderKeyDiagnosis>[] => {
+        const inFallbackOrder = this.config.aiProviders.order.includes(id);
+        if (id === 'google') return googleKeys.map(({ key, keySource }) => this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder));
+        const provider = configured.get(id);
+        if (!provider?.apiKey) return [];
+        return [
+          (async () => {
+            const request: LlmRequest = {
+              system: 'Reply with the single word: ok',
+              messages: [{ role: 'user', text: 'ping' }],
+              tier: 'balanced',
+              maxOutputTokens: 16,
+            };
+            try {
+              const response = await new OpenAiCompatibleProvider(provider, this.fetcher).generate(request, 15_000);
+              const model = response.model || provider.models.balanced;
+              return {
+                provider: id,
+                name: provider.name,
+                keySource: 'server',
+                inFallbackOrder,
+                ok: true,
+                models: [{ model, ok: true }],
+                suggestedTier: null,
+                summary: `${provider.name} accepted its key and answered with the balanced model.`,
+              };
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : `${provider.name} test failed.`;
+              return {
+                provider: id,
+                name: provider.name,
+                keySource: 'server',
+                inFallbackOrder,
+                ok: false,
+                models: [{ model: provider.models.balanced, ok: false, reason, kind: error instanceof LlmError ? error.kind : 'unavailable' }],
+                suggestedTier: null,
+                summary: reason,
+              };
+            }
+          })(),
+        ];
+      }),
+    );
+    const providers = results;
+    const passed = providers.filter((provider) => provider.ok).length;
+    const ok = providers.length > 0 && passed === providers.length;
+    const summary = providers.length === 0
+      ? 'No AI provider keys are configured to test.'
+      : ok
+        ? `All ${providers.length} configured provider keys passed.`
+        : passed === 0
+          ? `None of the ${providers.length} configured provider keys passed. Check the provider details below.`
+          : `${passed} of ${providers.length} configured provider keys passed. Check the provider details below.`;
+    return { ok, providers, summary };
+  }
+
+  private async diagnoseGemini(
+    workspaceId: string,
+    key: string,
+    keySource: ProviderKeyDiagnosis['keySource'],
+    inFallbackOrder: boolean,
+  ): Promise<ProviderKeyDiagnosis> {
     const provider = this.geminiProvider(key);
     if (!provider.probe || !provider.modelsToProbe) {
-      // Test factories may not support probing individual Gemini models.
       try {
-        const r = await provider.generate({ system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced', maxOutputTokens: 16 });
-        return { keySource: source, ok: true, models: [{ model: r.model, ok: true }], suggestedTier: null, summary: 'Your Gemini key works.' };
-      } catch (e) {
-        return { keySource: source, ok: false, models: [], suggestedTier: null, summary: e instanceof Error ? e.message : 'The AI did not answer.' };
+        const response = await provider.generate({
+          system: 'Reply with the single word: ok',
+          messages: [{ role: 'user', text: 'ping' }],
+          tier: 'balanced',
+          maxOutputTokens: 16,
+        });
+        return {
+          provider: 'google',
+          name: 'Google Gemini',
+          keySource,
+          inFallbackOrder,
+          ok: true,
+          models: [{ model: response.model, ok: true }],
+          suggestedTier: null,
+          summary: 'Google Gemini accepted the key and returned a response.',
+        };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Google Gemini did not answer.';
+        return {
+          provider: 'google',
+          name: 'Google Gemini',
+          keySource,
+          inFallbackOrder,
+          ok: false,
+          models: [{ model: this.config.gemini.models.balanced, ok: false, reason, kind: error instanceof LlmError ? error.kind : 'unavailable' }],
+          suggestedTier: null,
+          summary: reason,
+        };
       }
     }
-    const models: KeyDiagnosis['models'] = [];
+    const models: ProviderKeyDiagnosis['models'] = [];
     for (const model of provider.modelsToProbe()) {
       const r = await provider.probe(model);
       models.push(r.ok ? { model, ok: true } : { model, ok: false, reason: r.reason, kind: r.kind });
@@ -307,11 +380,20 @@ export class LlmGateway {
     const auth = models.find((m) => !m.ok && m.kind === 'auth');
     let summary: string;
     if (auth) summary = auth.reason ?? 'Google rejected the key.';
-    else if (!working.length) summary = models[0]?.reason ?? 'None of the models answered.';
-    else if (working.length === models.length) summary = `Your key works with all ${models.length} models.`;
-    else summary = `Your key works with ${working.length} of ${models.length} models. AgentHive uses the ones that answer, so your team keeps working.`;
+    else if (!working.length) summary = models[0]?.reason ?? 'None of the Gemini models answered.';
+    else if (working.length === models.length) summary = `The Gemini key works with all ${models.length} configured models.`;
+    else summary = `The Gemini key works with ${working.length} of ${models.length} configured models. AgentHive uses the ones that answer.`;
     if (suggestedTier) summary += ` Your chosen level (${current}) is not available on this key; switch to ${suggestedTier} in Settings → AI.`;
-    return { keySource: source, ok: working.length > 0, models, suggestedTier, summary };
+    return {
+      provider: 'google',
+      name: 'Google Gemini',
+      keySource,
+      inFallbackOrder,
+      ok: working.length > 0,
+      models,
+      suggestedTier,
+      summary,
+    };
   }
 
   private tierModels(): Record<Tier, string> {
@@ -325,7 +407,7 @@ export class LlmGateway {
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
-    const chain = this.providerChain(meta.workspaceId);
+    const chain = this.providerChain(meta.workspaceId, req.tier);
     if (!chain.length) this.providerFor(meta.workspaceId);
     let res: LlmResponse | undefined;
     let routedVia: AiProviderId | undefined;

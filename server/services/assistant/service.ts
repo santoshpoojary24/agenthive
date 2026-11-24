@@ -345,7 +345,7 @@ export class AssistantService {
     if (e instanceof LlmError) {
       if (e.kind === 'auth') return 'Google rejected the Gemini API key. Check it in Settings → AI.';
       // The provider already says which allowance ran out and what to do about it.
-      if (e.kind === 'rate_limit') return `${e.message} (Settings → AI → Test my key shows which models your key can use.)`;
+      if (e.kind === 'rate_limit') return `${e.message} (Settings → AI → Test all keys shows which Gemini models your key can use.)`;
       if (e.kind === 'blocked') return 'The AI declined to answer that. Try rewording it.';
       return 'The AI service did not answer. Please try again in a moment.';
     }

@@ -1,3 +1,5 @@
+import type { AiProviderId } from '../../config.ts';
+
 export type Tier = 'smart' | 'balanced' | 'economy';
 
 export interface ToolDecl {
@@ -45,12 +47,29 @@ export interface LlmResponse {
   finishReason?: string;
 }
 
+export interface ProviderKeyDiagnosis {
+  provider: AiProviderId;
+  name: string;
+  keySource: 'workspace' | 'server';
+  inFallbackOrder: boolean;
+  ok: boolean;
+  models: { model: string; ok: boolean; reason?: string; kind?: string }[];
+  suggestedTier: Tier | null;
+  summary: string;
+}
+
+export interface KeyDiagnosis {
+  ok: boolean;
+  providers: ProviderKeyDiagnosis[];
+  summary: string;
+}
+
 export interface LlmProvider {
   readonly name: string;
   generate(req: LlmRequest): Promise<LlmResponse>;
-  /** Tries one tiny request on one specific model, so "Test my key" can say which models work. Optional. */
+  /** Tries one tiny request on one specific model for the Gemini key diagnostic. Optional. */
   probe?(model: string): Promise<{ ok: true } | { ok: false; reason: string; kind: LlmError['kind'] }>;
-  /** The models this provider would try, most preferred first, for each tier. Optional (used by "Test my key"). */
+  /** The models the Gemini key diagnostic checks, most preferred first. Optional. */
   modelsToProbe?(): string[];
   /** Returns one vector per input text. Optional: retrieval falls back to keyword search without it. */
   embed?(texts: string[], kind: 'document' | 'query'): Promise<{ vectors: number[][]; model: string; tokens: number }>;

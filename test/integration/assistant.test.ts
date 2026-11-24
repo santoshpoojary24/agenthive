@@ -260,7 +260,7 @@ describe('Assistant: describe what you want, get a working draft automation', ()
     const reply = conv.messages.at(-1);
     assert.equal(reply.status, 'error');
     assert.match(reply.text, /too fast|try again/i, 'says what Google said, not a vague "busy"');
-    assert.match(reply.text, /Test my key/);
+    assert.match(reply.text, /Test all keys/);
   });
 
   it('stops when the AI budget is used up or the team is paused', async () => {

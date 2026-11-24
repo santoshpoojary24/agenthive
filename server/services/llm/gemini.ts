@@ -74,7 +74,7 @@ export function explainRateLimits(failures: { model: string; detail?: RateDetail
   const scopes = failures.map((f) => f.detail?.scope ?? 'unknown');
   const wait = Math.max(0, ...failures.map((f) => f.detail?.retryAfterSec ?? 0));
   if (scopes.every((x) => x === 'zero')) {
-    return `Your Gemini key has no allowance for the models AgentHive tried (${models}). That usually means the key's Google project has no free quota for them. Open aistudio.google.com/rate-limit to see which models your key can use, or add billing in Google AI Studio, or paste a key from another project. Use "Test my key" in Settings → AI to check.`;
+    return `Your Gemini key has no allowance for the models AgentHive tried (${models}). That usually means the key's Google project has no free quota for them. Open aistudio.google.com/rate-limit to see which models your key can use, or add billing in Google AI Studio, or paste a key from another project. Use "Test all keys" in Settings → AI to check.`;
   }
   if (scopes.includes('day') || scopes.every((x) => x === 'zero' || x === 'day')) {
     return `Today's free Gemini allowance on your key is used up (${models}). It resets daily at midnight Pacific time. Until then you can wait, use a key from another Google project, or turn on billing in Google AI Studio.`;
@@ -107,7 +107,7 @@ export class GeminiProvider implements LlmProvider {
 
   async probe(model: string) {
     try {
-      await this.callOnce(model, { system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'economy' });
+      await this.callOnce(model, { system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'economy', maxOutputTokens: 16 });
       return { ok: true as const };
     } catch (e) {
       const err = e instanceof LlmError ? e : classify(e, model);

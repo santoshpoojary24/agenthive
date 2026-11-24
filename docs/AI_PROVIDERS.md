@@ -36,6 +36,18 @@ The endpoints are built into AgentHive; you do not need to enter base URLs:
 
 Provider catalogs and access can change. If a default model is not available on your account, set its `*_MODEL` variable in Render to a model ID allowed by that provider. Changes to model variables require a redeploy.
 
+### Thinking-level models
+
+The workspace **Default thinking level** applies to Gemini and the other providers. For each non-Gemini provider, the matching `*_MODEL_SMART`, `*_MODEL_BALANCED`, or `*_MODEL_ECONOMY` variable selects a model for that level. For example:
+
+```text
+OPENROUTER_MODEL_SMART=provider/strong-model
+OPENROUTER_MODEL_BALANCED=provider/general-model
+OPENROUTER_MODEL_ECONOMY=provider/fast-model
+```
+
+Use the model IDs shown in that provider's catalog. If a level-specific variable is unset, AgentHive uses that provider's `*_MODEL` default. New workspaces remain **Balanced** by default, and saved preferences on existing workspaces are preserved.
+
 ## 3. Choose primary and fallback order
 
 Open **Settings → AI** in each workspace. An admin can select a preferred provider or leave the setting on **Automatic**. If the preferred provider rejects its key, is rate-limited, or is temporarily unavailable, AgentHive tries the next configured provider.
@@ -56,7 +68,7 @@ The workspace preference is tried first; the remaining configured providers foll
 
 ## 4. Check provider status and quota
 
-In **Settings → AI**, review each provider's configured status, selected model, this workspace's tracked input/output tokens for the current month, and the provider dashboard link.
+In **Settings → AI**, review each provider's configured status, selected model for the workspace's default thinking level, this workspace's tracked input/output tokens for the current month, and the provider dashboard link.
 
 Live account quota is shown only when the provider exposes a usable endpoint:
 
@@ -70,6 +82,6 @@ Tracked AgentHive usage is workspace-scoped; it does not include activity from o
 
 Paid models are allowed. A provider may charge for a selected model even when its API key is configured successfully. Check the provider's pricing and dashboard before using paid models.
 
-AgentHive records token counts for successful requests. It uses Google's model pricing for Gemini estimates and records OpenRouter's reported USD cost when available. Other providers are marked **unpriced** because their charges are not normalized by AgentHive; those calls are not included in AgentHive's dollar budget estimate. The budget page warns when this happens. Provider dashboards remain authoritative for actual charges. **Test my Gemini key** tests Gemini only; its small requests can consume Google quota and are excluded from workspace usage totals.
+AgentHive records token counts for successful requests. It uses Google's model pricing for Gemini estimates and records OpenRouter's reported USD cost when available. Other providers are marked **unpriced** because their charges are not normalized by AgentHive; those calls are not included in AgentHive's dollar budget estimate. The budget page warns when this happens. Provider dashboards remain authoritative for actual charges. **Test all keys** checks each configured server provider key with one small request and probes configured Gemini models. Tests can consume quota or incur charges and are excluded from workspace usage totals.
 
 Voice calls and semantic embeddings still require a Google Gemini key. The other providers are used for text and tool calls.

@@ -133,13 +133,14 @@ describe('Gemini: a free key that cannot use the biggest model still works', () 
   });
 });
 
-describe('Gemini: "Test my key" and the Assistant on a free key', () => {
+describe('Gemini key diagnostics and the Assistant on a free key', () => {
   let h: Harness;
   let c: Client;
   let w: (p: string) => string;
 
   before(async () => {
     h = await createHarness({ realGemini: true });
+    h.config.gemini.apiKey = KEY;
     ({ client: c, w } = await h.workspace());
     h.world.geminiKeys.add(KEY);
     const r = await c.put(w('/ai-key'), { key: KEY });
@@ -160,12 +161,13 @@ describe('Gemini: "Test my key" and the Assistant on a free key', () => {
     const r = await c.post(w('/ai/test'));
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const res = r.body.result;
+    const google = res.providers.find((p: any) => p.provider === 'google');
     assert.equal(res.ok, true);
-    assert.equal(res.models.find((m: any) => m.model === 'gemini-4-argon').ok, false);
-    assert.match(res.models.find((m: any) => m.model === 'gemini-4-argon').reason, /no allowance/);
-    assert.equal(res.models.filter((m: any) => m.ok).length, 6);
-    assert.equal(res.suggestedTier, 'balanced');
-    assert.match(res.summary, /6 of 7/);
+    assert.equal(google.models.find((m: any) => m.model === 'gemini-4-argon').ok, false);
+    assert.match(google.models.find((m: any) => m.model === 'gemini-4-argon').reason, /no allowance/);
+    assert.equal(google.models.filter((m: any) => m.ok).length, 6);
+    assert.equal(google.suggestedTier, 'balanced');
+    assert.match(google.summary, /6 of 7/);
     assert.ok(!JSON.stringify(r.body).includes(KEY), 'the key is never sent back');
   });
 
@@ -173,13 +175,13 @@ describe('Gemini: "Test my key" and the Assistant on a free key', () => {
     setAll('zero');
     const r = await c.post(w('/ai/test'));
     assert.equal(r.body.result.ok, false);
-    assert.match(r.body.result.summary, /no allowance/);
+    assert.match(r.body.result.providers.find((p: any) => p.provider === 'google').summary, /no allowance/);
     setAll(null);
     h.world.geminiKeys.delete(KEY);
     h.world.calls = [];
     const bad = await c.post(w('/ai/test'));
     assert.equal(bad.body.result.ok, false);
-    assert.match(bad.body.result.summary, /rejected/);
+    assert.match(bad.body.result.providers.find((p: any) => p.provider === 'google').summary, /rejected/);
     assert.equal(h.world.to('gemini').length, 1, 'one probe, not five');
     h.world.geminiKeys.add(KEY);
   });

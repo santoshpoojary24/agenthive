@@ -45,12 +45,33 @@ const EnvSchema = z.object({
   XKIRO_KEY: z.string().optional(),
   AI_PROVIDER_ORDER: z.string().default('google,openrouter,nvidia,cohere,requesty,agnes,blaze,xkiro'),
   AGNES_MODEL: z.string().default('agnes-2.0-flash'),
+  AGNES_MODEL_SMART: z.string().optional(),
+  AGNES_MODEL_BALANCED: z.string().optional(),
+  AGNES_MODEL_ECONOMY: z.string().optional(),
   BLAZE_MODEL: z.string().default('free/deepseek-v4.1-flash-temp'),
+  BLAZE_MODEL_SMART: z.string().optional(),
+  BLAZE_MODEL_BALANCED: z.string().optional(),
+  BLAZE_MODEL_ECONOMY: z.string().optional(),
   COHERE_MODEL: z.string().default('command-a-03-2025'),
+  COHERE_MODEL_SMART: z.string().optional(),
+  COHERE_MODEL_BALANCED: z.string().optional(),
+  COHERE_MODEL_ECONOMY: z.string().optional(),
   NVIDIA_MODEL: z.string().default('nvidia/nemotron-3-ultra-550b-a55b'),
+  NVIDIA_MODEL_SMART: z.string().optional(),
+  NVIDIA_MODEL_BALANCED: z.string().optional(),
+  NVIDIA_MODEL_ECONOMY: z.string().optional(),
   OPENROUTER_MODEL: z.string().default('openrouter/auto'),
+  OPENROUTER_MODEL_SMART: z.string().optional(),
+  OPENROUTER_MODEL_BALANCED: z.string().optional(),
+  OPENROUTER_MODEL_ECONOMY: z.string().optional(),
   REQUESTY_MODEL: z.string().default('vertex/gemini-4-neon'),
+  REQUESTY_MODEL_SMART: z.string().optional(),
+  REQUESTY_MODEL_BALANCED: z.string().optional(),
+  REQUESTY_MODEL_ECONOMY: z.string().optional(),
   XKIRO_MODEL: z.string().default('mistralai/mistral-medium-3.5'),
+  XKIRO_MODEL_SMART: z.string().optional(),
+  XKIRO_MODEL_BALANCED: z.string().optional(),
+  XKIRO_MODEL_ECONOMY: z.string().optional(),
   // Explicit model IDs (Google's docs, Nov 2026). The -latest aliases are not documented any more, so they are not relied on.
   // Smart = Gemini 4 Argon, which Google sells on paid plans only: a free key falls back to the next model by itself.
   GEMINI_MODEL_SMART: z.string().default('gemini-4-argon'),
@@ -121,9 +142,15 @@ export interface AiProviderConfig {
   apiKey?: string;
   baseUrl: string;
   model: string;
+  models: { smart: string; balanced: string; economy: string };
   dashboardUrl: string;
   quotaEndpoint?: 'openrouter' | 'xkiro';
 }
+
+const thinkingModels = (model: string, smart?: string, balanced?: string, economy?: string) => ({
+  model: balanced || model,
+  models: { smart: smart || model, balanced: balanced || model, economy: economy || model },
+});
 
 export type Config = {
   env: 'development' | 'production' | 'test';
@@ -211,6 +238,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
 
   const appUrl = overrides.appUrl ?? e.APP_URL?.replace(/\/+$/, '');
   const googleApiKey = (e.GOOGLE_KEY || e.GEMINI_API_KEY) !== 'MY_GEMINI_API_KEY' ? e.GOOGLE_KEY || e.GEMINI_API_KEY : undefined;
+  const providerModels = {
+    agnes: thinkingModels(e.AGNES_MODEL, e.AGNES_MODEL_SMART, e.AGNES_MODEL_BALANCED, e.AGNES_MODEL_ECONOMY),
+    blaze: thinkingModels(e.BLAZE_MODEL, e.BLAZE_MODEL_SMART, e.BLAZE_MODEL_BALANCED, e.BLAZE_MODEL_ECONOMY),
+    cohere: thinkingModels(e.COHERE_MODEL, e.COHERE_MODEL_SMART, e.COHERE_MODEL_BALANCED, e.COHERE_MODEL_ECONOMY),
+    nvidia: thinkingModels(e.NVIDIA_MODEL, e.NVIDIA_MODEL_SMART, e.NVIDIA_MODEL_BALANCED, e.NVIDIA_MODEL_ECONOMY),
+    openrouter: thinkingModels(e.OPENROUTER_MODEL, e.OPENROUTER_MODEL_SMART, e.OPENROUTER_MODEL_BALANCED, e.OPENROUTER_MODEL_ECONOMY),
+    requesty: thinkingModels(e.REQUESTY_MODEL, e.REQUESTY_MODEL_SMART, e.REQUESTY_MODEL_BALANCED, e.REQUESTY_MODEL_ECONOMY),
+    xkiro: thinkingModels(e.XKIRO_MODEL, e.XKIRO_MODEL_SMART, e.XKIRO_MODEL_BALANCED, e.XKIRO_MODEL_ECONOMY),
+  };
   const cookieSecure =
     overrides.cookieSecure ?? (e.COOKIE_SECURE !== undefined ? e.COOKIE_SECURE === 'true' : Boolean(appUrl?.startsWith('https://')));
 
@@ -247,14 +283,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     aiProviders: {
       order: aiProviderOrder as AiProviderId[],
       providers: [
-        { id: 'google', name: 'Google Gemini', apiKey: googleApiKey, baseUrl: 'https://generativelanguage.googleapis.com', model: e.GEMINI_MODEL_BALANCED, dashboardUrl: 'https://aistudio.google.com/rate-limit' },
-        { id: 'agnes', name: 'Agnes AI', apiKey: e.AGNES_KEY || undefined, baseUrl: 'https://apihub.agnes-ai.com/v1', model: e.AGNES_MODEL, dashboardUrl: 'https://platform.agnes-ai.com' },
-        { id: 'blaze', name: 'BlazeAPI', apiKey: e.BLAZE_KEY || undefined, baseUrl: 'https://api.blazeapi.org/paid/v1', model: e.BLAZE_MODEL, dashboardUrl: 'https://blazeapi.org' },
-        { id: 'cohere', name: 'Cohere', apiKey: e.COHERE_KEY || undefined, baseUrl: 'https://api.cohere.ai/compatibility/v1', model: e.COHERE_MODEL, dashboardUrl: 'https://dashboard.cohere.com' },
-        { id: 'nvidia', name: 'NVIDIA NIM', apiKey: e.NVIDIA_KEY || undefined, baseUrl: 'https://integrate.api.nvidia.com/v1', model: e.NVIDIA_MODEL, dashboardUrl: 'https://build.nvidia.com' },
-        { id: 'openrouter', name: 'OpenRouter', apiKey: e.OPENROUTER_KEY || undefined, baseUrl: 'https://openrouter.ai/api/v1', model: e.OPENROUTER_MODEL, dashboardUrl: 'https://openrouter.ai/settings/keys', quotaEndpoint: 'openrouter' },
-        { id: 'requesty', name: 'Requesty', apiKey: e.REQUESTY_KEY || undefined, baseUrl: 'https://router.requesty.ai/v1', model: e.REQUESTY_MODEL, dashboardUrl: 'https://requesty.ai' },
-        { id: 'xkiro', name: 'xKiro', apiKey: e.XKIRO_KEY || undefined, baseUrl: 'https://api.xkiro.com/v1', model: e.XKIRO_MODEL, dashboardUrl: 'https://xkiro.com', quotaEndpoint: 'xkiro' },
+        { id: 'google', name: 'Google Gemini', apiKey: googleApiKey, baseUrl: 'https://generativelanguage.googleapis.com', model: e.GEMINI_MODEL_BALANCED, models: { smart: e.GEMINI_MODEL_SMART, balanced: e.GEMINI_MODEL_BALANCED, economy: e.GEMINI_MODEL_ECONOMY }, dashboardUrl: 'https://aistudio.google.com/rate-limit' },
+        { id: 'agnes', name: 'Agnes AI', apiKey: e.AGNES_KEY || undefined, baseUrl: 'https://apihub.agnes-ai.com/v1', ...providerModels.agnes, dashboardUrl: 'https://platform.agnes-ai.com' },
+        { id: 'blaze', name: 'BlazeAPI', apiKey: e.BLAZE_KEY || undefined, baseUrl: 'https://api.blazeapi.org/paid/v1', ...providerModels.blaze, dashboardUrl: 'https://blazeapi.org' },
+        { id: 'cohere', name: 'Cohere', apiKey: e.COHERE_KEY || undefined, baseUrl: 'https://api.cohere.ai/compatibility/v1', ...providerModels.cohere, dashboardUrl: 'https://dashboard.cohere.com' },
+        { id: 'nvidia', name: 'NVIDIA NIM', apiKey: e.NVIDIA_KEY || undefined, baseUrl: 'https://integrate.api.nvidia.com/v1', ...providerModels.nvidia, dashboardUrl: 'https://build.nvidia.com' },
+        { id: 'openrouter', name: 'OpenRouter', apiKey: e.OPENROUTER_KEY || undefined, baseUrl: 'https://openrouter.ai/api/v1', ...providerModels.openrouter, dashboardUrl: 'https://openrouter.ai/settings/keys', quotaEndpoint: 'openrouter' },
+        { id: 'requesty', name: 'Requesty', apiKey: e.REQUESTY_KEY || undefined, baseUrl: 'https://router.requesty.ai/v1', ...providerModels.requesty, dashboardUrl: 'https://requesty.ai' },
+        { id: 'xkiro', name: 'xKiro', apiKey: e.XKIRO_KEY || undefined, baseUrl: 'https://api.xkiro.com/v1', ...providerModels.xkiro, dashboardUrl: 'https://xkiro.com', quotaEndpoint: 'xkiro' },
       ],
     },
     workerConcurrency: e.WORKER_CONCURRENCY,

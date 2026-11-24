@@ -128,6 +128,7 @@
   }
   ::selection { background: var(--brand-tint); color: var(--text); }
   input, textarea, select { font: inherit; color: inherit; }
+  select option { background-color: var(--panel); color: var(--text); }
   code, pre, .mono { font-family: var(--font-mono); font-size: 0.86em; }
   .num { font-variant-numeric: tabular-nums; font-family: var(--font-display); font-weight: 600; }
   * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
