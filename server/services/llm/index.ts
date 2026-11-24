@@ -5,12 +5,13 @@ import type { SecretBox } from '../../lib/crypto.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
+import { FreeLlmApiProvider, type FreeLlmApiModel } from './freellmapi.ts';
 import { LlmError, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type Tier } from './types.ts';
 
 export * from './types.ts';
 
 export interface KeyDiagnosis {
-  keySource: 'workspace' | 'platform' | null;
+  keySource: 'workspace' | 'platform' | 'freellm' | null;
   ok: boolean;
   models: { model: string; ok: boolean; reason?: string; kind?: string }[];
   /** A level the key can actually use, when the current one is not available. */
@@ -24,6 +25,11 @@ export interface LlmMeta {
   taskId?: string | null;
   runId?: string | null;
   purpose: string;
+}
+
+export interface ServerFreeLlmApiInfo {
+  routes: Record<Tier, string>;
+  models: FreeLlmApiModel[];
 }
 
 export class LlmGateway {
@@ -66,9 +72,10 @@ export class LlmGateway {
     return this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
   }
 
-  /** 'workspace' = the workspace's own key, 'platform' = server key, null = not configured */
-  keySource(workspaceId: string): 'workspace' | 'platform' | null {
+  /** 'workspace' = its own Gemini key; platform and FreeLLMAPI keys are server-managed. */
+  keySource(workspaceId: string): 'workspace' | 'platform' | 'freellm' | null {
     if (this.workspaceKey(workspaceId)) return 'workspace';
+    if (this.config.freellmapi.apiKey && this.config.freellmapi.baseUrl) return 'freellm';
     return this.factory(this.config.gemini.apiKey) ? 'platform' : null;
   }
 
@@ -77,8 +84,20 @@ export class LlmGateway {
   }
 
   private providerFor(workspaceId: string): LlmProvider {
-    const key = this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
-    const cacheKey = key ?? '__none__';
+    const workspaceKey = this.workspaceKey(workspaceId);
+    if (!workspaceKey && this.config.freellmapi.apiKey && this.config.freellmapi.baseUrl) {
+      const { apiKey, baseUrl, models } = this.config.freellmapi;
+      const cacheKey = `freellmapi:${baseUrl}:${apiKey}:${models.smart}:${models.balanced}:${models.economy}`;
+      let provider = this.providers.get(cacheKey);
+      if (!provider) {
+        provider = new FreeLlmApiProvider(apiKey, baseUrl, models);
+        this.providers.set(cacheKey, provider);
+      }
+      return provider;
+    }
+
+    const key = workspaceKey ?? this.config.gemini.apiKey;
+    const cacheKey = `gemini:${key ?? '__none__'}`;
     let p = this.providers.get(cacheKey);
     if (!p) {
       const created = this.factory(key);
@@ -86,7 +105,7 @@ export class LlmGateway {
         throw new AppError(
           503,
           'ai_not_configured',
-          'No Gemini API key is configured. Add one in Settings → AI (or set GEMINI_API_KEY on the server) so your AI team can think.',
+          'No AI provider is configured. Add a Gemini key in Settings → AI or configure the server AI provider.',
         );
       }
       p = created;
@@ -118,7 +137,28 @@ export class LlmGateway {
    */
   async diagnose(workspaceId: string): Promise<KeyDiagnosis> {
     const provider = this.providerFor(workspaceId);
-    const source = this.keySource(workspaceId);
+    return this.diagnoseProvider(provider, this.keySource(workspaceId), this.defaultTier(workspaceId));
+  }
+
+  async serverFreeLlmApiInfo(): Promise<ServerFreeLlmApiInfo | null> {
+    const { apiKey, baseUrl, models } = this.config.freellmapi;
+    if (!apiKey || !baseUrl) return null;
+    const provider = new FreeLlmApiProvider(apiKey, baseUrl, models);
+    try {
+      return { routes: { ...models }, models: await provider.listAvailableModels() };
+    } catch (error) {
+      if (error instanceof LlmError) throw new AppError(502, 'freellmapi_unavailable', error.message);
+      throw error;
+    }
+  }
+
+  async diagnoseServerFreeLlmApi(workspaceId: string): Promise<KeyDiagnosis> {
+    const { apiKey, baseUrl, models } = this.config.freellmapi;
+    if (!apiKey || !baseUrl) throw new AppError(503, 'ai_not_configured', 'The server FreeLLMAPI router is not configured.');
+    return this.diagnoseProvider(new FreeLlmApiProvider(apiKey, baseUrl, models), 'freellm', this.defaultTier(workspaceId));
+  }
+
+  private async diagnoseProvider(provider: LlmProvider, source: KeyDiagnosis['keySource'], current: Tier): Promise<KeyDiagnosis> {
     if (!provider.probe || !provider.modelsToProbe) {
       // A provider without per-model probing: one ordinary call is the whole test.
       try {
@@ -135,9 +175,8 @@ export class LlmGateway {
       if (!r.ok && r.kind === 'auth') break; // every model will say the same
     }
     const working = models.filter((m) => m.ok);
-    const tiers = this.tierModels();
+    const tiers = provider.modelsForTier?.() ?? this.tierModels();
     const answered = (t: Tier) => models.some((m) => m.ok && m.model === tiers[t]);
-    const current = this.defaultTier(workspaceId);
     let suggestedTier: Tier | null = null;
     if (working.length && !answered(current)) suggestedTier = (['balanced', 'economy', 'smart'] as Tier[]).find(answered) ?? null;
     const auth = models.find((m) => !m.ok && m.kind === 'auth');
@@ -183,16 +222,12 @@ export class LlmGateway {
   }
 
   supportsEmbeddings(workspaceId: string): boolean {
-    try {
-      return typeof this.providerFor(workspaceId).embed === 'function';
-    } catch {
-      return false;
-    }
+    return typeof this.geminiProviderFor(workspaceId)?.embed === 'function';
   }
 
   async embed(meta: LlmMeta, texts: string[], kind: 'document' | 'query') {
-    const provider = this.providerFor(meta.workspaceId);
-    if (!provider.embed) return null;
+    const provider = this.geminiProviderFor(meta.workspaceId);
+    if (!provider?.embed) return null;
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
     const out = await provider.embed(texts, kind);
     this.usage.record({
@@ -204,5 +239,17 @@ export class LlmGateway {
       tokensOut: 0,
     });
     return out;
+  }
+
+  private geminiProviderFor(workspaceId: string): LlmProvider | null {
+    const key = this.keyFor(workspaceId);
+    if (!key) return null;
+    const cacheKey = `gemini:${key}`;
+    let provider = this.providers.get(cacheKey);
+    if (!provider) {
+      provider = this.factory(key) ?? undefined;
+      if (provider) this.providers.set(cacheKey, provider);
+    }
+    return provider ?? null;
   }
 }

@@ -20,6 +20,11 @@ const EnvSchema = z.object({
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
   SUPABASE_STORAGE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/).default('agenthive-media'),
+  FREELLMAPI_BASE_URL: z.string().url().optional(),
+  FREELLMAPI_API_KEY: z.string().optional(),
+  FREELLMAPI_MODEL_SMART: z.string().default('auto:smart'),
+  FREELLMAPI_MODEL_BALANCED: z.string().default('auto:balanced'),
+  FREELLMAPI_MODEL_ECONOMY: z.string().default('auto:fast'),
   /** Master key used to encrypt stored credentials. Required (32+ chars) in production. */
   APP_SECRET: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -108,6 +113,11 @@ export type Config = {
   supabaseUrl?: string;
   supabaseServiceRoleKey?: string;
   supabaseStorageBucket: string;
+  freellmapi: {
+    baseUrl?: string;
+    apiKey?: string;
+    models: { smart: string; balanced: string; economy: string };
+  };
   appSecret: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   sessionTtlDays: number;
@@ -149,6 +159,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   if (!e.SUPABASE_DB_URL && (e.SUPABASE_URL || e.SUPABASE_SERVICE_ROLE_KEY)) {
     throw new Error('SUPABASE_DB_URL is required to enable Supabase persistence.');
   }
+  if (Boolean(e.FREELLMAPI_BASE_URL) !== Boolean(e.FREELLMAPI_API_KEY)) {
+    throw new Error('FREELLMAPI_BASE_URL and FREELLMAPI_API_KEY must be configured together.');
+  }
   const dataDir = path.resolve(overrides.dataDir ?? e.DATA_DIR);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   try {
@@ -187,6 +200,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     supabaseUrl: e.SUPABASE_URL?.replace(/\/+$/, ''),
     supabaseServiceRoleKey: e.SUPABASE_SERVICE_ROLE_KEY,
     supabaseStorageBucket: e.SUPABASE_STORAGE_BUCKET,
+    freellmapi: {
+      baseUrl: e.FREELLMAPI_BASE_URL ? `${e.FREELLMAPI_BASE_URL.replace(/\/+$/, '').replace(/\/v1$/i, '')}/v1` : undefined,
+      apiKey: e.FREELLMAPI_API_KEY,
+      models: { smart: e.FREELLMAPI_MODEL_SMART, balanced: e.FREELLMAPI_MODEL_BALANCED, economy: e.FREELLMAPI_MODEL_ECONOMY },
+    },
     appSecret,
     logLevel: e.LOG_LEVEL,
     sessionTtlDays: e.SESSION_TTL_DAYS,

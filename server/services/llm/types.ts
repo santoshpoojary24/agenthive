@@ -49,6 +49,8 @@ export interface LlmProvider {
   probe?(model: string): Promise<{ ok: true } | { ok: false; reason: string; kind: LlmError['kind'] }>;
   /** The models this provider would try, most preferred first, for each tier. Optional (used by "Test my key"). */
   modelsToProbe?(): string[];
+  /** Model or routing strategy selected for each thinking level. */
+  modelsForTier?(): Record<Tier, string>;
   /** Returns one vector per input text. Optional: retrieval falls back to keyword search without it. */
   embed?(texts: string[], kind: 'document' | 'query'): Promise<{ vectors: number[][]; model: string; tokens: number }>;
 }

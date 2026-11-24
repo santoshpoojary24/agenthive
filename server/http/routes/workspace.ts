@@ -84,18 +84,39 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     }),
   );
 
+  r.get(
+    '/ai/freellmapi',
+    viewer,
+    h(async (_req, res) => {
+      const info = await svc.llm.serverFreeLlmApiInfo();
+      res.json({ configured: info !== null, ...(info ?? {}) });
+    }),
+  );
+
   // "Test my key": one tiny question to each model. Admin only, and slowed down because each call is a real (tiny) request.
   const aiTestHits = new Map<string, number[]>();
+  const claimAiTestSlot = (workspaceId: string) => {
+    const now = Date.now();
+    const recent = (aiTestHits.get(workspaceId) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 3) throw badRequest('Wait a minute before testing again.');
+    aiTestHits.set(workspaceId, [...recent, now]);
+  };
   r.post(
     '/ai/test',
     admin,
     h(async (req, res) => {
       const id = req.ws!.id;
-      const now = Date.now();
-      const recent = (aiTestHits.get(id) ?? []).filter((t) => now - t < 60_000);
-      if (recent.length >= 3) throw badRequest('Wait a minute before testing again.');
-      aiTestHits.set(id, [...recent, now]);
+      claimAiTestSlot(id);
       res.json({ result: await svc.llm.diagnose(id) });
+    }),
+  );
+  r.post(
+    '/ai/freellmapi/test',
+    admin,
+    h(async (req, res) => {
+      const id = req.ws!.id;
+      claimAiTestSlot(id);
+      res.json({ result: await svc.llm.diagnoseServerFreeLlmApi(id) });
     }),
   );
 

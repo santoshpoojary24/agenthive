@@ -105,6 +105,10 @@ export class GeminiProvider implements LlmProvider {
     return [...new Set([this.models.smart, this.models.balanced, this.models.economy, ...this.fallbackModels])];
   }
 
+  modelsForTier(): Record<'smart' | 'balanced' | 'economy', string> {
+    return { ...this.models };
+  }
+
   async probe(model: string) {
     try {
       await this.callOnce(model, { system: 'Reply with the single word: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'economy' });
