@@ -7,6 +7,7 @@ import type { createAuthMiddleware } from '../middleware.ts';
 import { limitsFor } from '../limits.ts';
 
 const Tier = z.enum(['smart', 'balanced', 'economy']);
+const AiProvider = z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'Invalid AI provider ID');
 const AgentBody = z.object({
   name: z.string().trim().min(1).max(60),
   title: z.string().trim().min(1).max(80),
@@ -17,7 +18,7 @@ const AgentBody = z.object({
   tone: z.string().max(200).optional(),
   language: z.string().max(100).optional(),
   tier: Tier.nullable().optional(),
-  aiProvider: z.enum(['google','agnes','blaze','cohere','nvidia','openrouter','requesty','xkiro']).nullable().optional(),
+  aiProvider: AiProvider.nullable().optional(),
   aiModel: z.string().trim().max(160).nullable().optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   status: z.enum(['active', 'paused']).optional(),

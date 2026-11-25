@@ -228,12 +228,12 @@ export class WorkspaceService {
     return this.get(workspaceId);
   }
 
-  setAiProvider(workspaceId: string, provider: AiProviderId | null, actor: Actor, model?: string | null) {
+  setAiProvider(workspaceId: string, provider: string | null, actor: Actor, model?: string | null) {
     if (provider && !this.llm.isProviderAvailable(workspaceId, provider)) {
       throw badRequest('That AI provider is not configured on the server.');
     }
     const cleanModel = provider ? (model?.trim() || null) : null;
-    this.patchSettings(workspaceId, { aiProvider: provider, aiModel: cleanModel });
+    this.patchSettings(workspaceId, { aiProvider: provider as AiProviderId | null, aiModel: cleanModel });
     this.audit.log({
       workspaceId,
       actor,

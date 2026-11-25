@@ -57,24 +57,25 @@ const CURATED_MODELS: Record<AiProviderId, string[]> = {
 
 const MAX_DISCOVERED_MODELS = 200;
 
-export function staticModelsFor(provider: AiProviderConfig, gemini?: Config['gemini']): string[] {
+export function staticModelsFor(provider: Omit<AiProviderConfig, 'id'> & { id: string }, gemini?: Config['gemini']): string[] {
   const configured = provider.id === 'google' && gemini
     ? [gemini.models.smart, gemini.models.balanced, gemini.models.economy, ...gemini.fallbackModels]
     : [provider.model, provider.models.smart, provider.models.balanced, provider.models.economy];
-  return [...new Set([...configured, ...CURATED_MODELS[provider.id]].map((m) => m.trim()).filter(Boolean))];
+  const curated = (CURATED_MODELS as Record<string, string[]>)[provider.id] ?? [];
+  return [...new Set([...configured, ...curated].map((m) => m.trim()).filter((m) => Boolean(m) && isUsefulChatModel(m)))];
 }
 
 function isUsefulChatModel(id: string): boolean {
   const lower = id.toLowerCase();
   if (!lower) return false;
-  if (/(embed|embedding|whisper|tts|dall-e|imagen|veo|rerank|guard|shield|moderation|nemoretriever|neva|deplot|kosmos|paligemma|reward|riva|parse|translate|ocr|asr|aqa|bge-)/i.test(lower)) {
+  if (/(embed|embedding|whisper|tts|dall-e|imagen|veo|rerank|guard|shield|moderation|nemoretriever|neva|deplot|kosmos|paligemma|reward|riva|parse|translate|ocr|asr|aqa|bge-|computer-use|deep-research|antigravity-|robotics|native-audio|flash-image|pro-image|-image\b|-live\b|exp-03-25)/i.test(lower)) {
     return false;
   }
   return true;
 }
 
 export async function discoverRemoteModels(
-  provider: AiProviderConfig,
+  provider: Omit<AiProviderConfig, 'id'> & { id: string },
   fetcher: Fetcher = fetch,
   gemini?: Config['gemini'],
   opts: { googleKey?: string; geminiBaseUrl?: string } = {},

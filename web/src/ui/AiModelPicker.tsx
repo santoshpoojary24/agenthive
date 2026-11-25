@@ -6,9 +6,11 @@ export interface AiModelProviderOption {
   id: string;
   name: string;
   configured: boolean;
+  isExternal?: boolean;
   defaultModel: string;
   workingModels?: string[];
   models: string[];
+  unavailableCount?: number;
 }
 
 export interface AiModelCatalogResponse {
@@ -33,7 +35,7 @@ export function AiModelPicker({
   providerLabel = 'AI provider',
   modelLabel = 'AI model',
   providerHint = 'Prefer a provider. Auto-falls back if limit exceeded.',
-  modelHint = 'Choose any model from this provider API, or leave on default.',
+  modelHint = 'Only verified working models are listed here.',
 }: {
   provider: string;
   model: string;
@@ -83,7 +85,7 @@ export function AiModelPicker({
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
             <option key={p.id} value={p.id} disabled={!p.configured}>
-              {p.configured ? p.name : `${p.name} (no key)`}
+              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (no key)`}
             </option>
           ))}
         </select>
@@ -113,12 +115,16 @@ export function AiModelPicker({
               disabled={disabled || catalog.isLoading}
               onChange={(e) => handleModelChange(e.target.value)}
               aria-label={modelLabel}
-              title="AI model for the selected provider"
+              title="Working AI models for the selected provider"
               className="max-w-[14rem] rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
             >
-              <option value="">
-                Default{selectedProvider?.defaultModel ? ` (${selectedProvider.defaultModel})` : ''}
-              </option>
+              {modelOptions.length === 0 && selectedProvider?.configured ? (
+                <option value="">No working models found</option>
+              ) : (
+                <option value="">
+                  Default{selectedProvider?.defaultModel ? ` (${selectedProvider.defaultModel})` : ''}
+                </option>
+              )}
               {modelOptions.map((m) => (
                 <option key={m} value={m}>
                   {labelForModel(m)}
@@ -139,7 +145,7 @@ export function AiModelPicker({
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
             <option key={p.id} value={p.id} disabled={!p.configured}>
-              {p.configured ? p.name : `${p.name} (key not configured)`}
+              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (key not configured)`}
             </option>
           ))}
         </Select>
@@ -167,12 +173,16 @@ export function AiModelPicker({
           </div>
         ) : (
           <Select value={model} onChange={(e) => handleModelChange(e.target.value)} disabled={disabled || catalog.isLoading}>
-            <option value="">
-              Provider default{selectedProvider?.defaultModel ? ` (${selectedProvider.defaultModel})` : ''}
-            </option>
+            {modelOptions.length === 0 && selectedProvider?.configured ? (
+              <option value="">No working models found (test in Settings → AI)</option>
+            ) : (
+              <option value="">
+                Provider default{selectedProvider?.defaultModel ? ` (${selectedProvider.defaultModel})` : ''}
+              </option>
+            )}
             {modelOptions.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {labelForModel(m)}
               </option>
             ))}
             <option value={CUSTOM_SENTINEL}>Custom model ID…</option>

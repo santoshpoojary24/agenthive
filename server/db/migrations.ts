@@ -1005,4 +1005,24 @@ CREATE TABLE grievance_tickets (
 CREATE INDEX idx_grievance_user ON grievance_tickets(user_id, created_at);
 `,
   },
+  {
+    id: 20,
+    name: 'workspace_external_ai_keys',
+    sql: `
+CREATE TABLE workspace_ai_keys (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  provider_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  api_key_enc TEXT NOT NULL,
+  default_model TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_workspace_ai_keys_ws ON workspace_ai_keys(workspace_id);
+`,
+  },
 ];

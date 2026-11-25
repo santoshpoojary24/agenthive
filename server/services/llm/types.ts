@@ -50,7 +50,7 @@ export interface LlmResponse {
 }
 
 export interface ProviderKeyDiagnosis {
-  provider: AiProviderId;
+  provider: string;
   name: string;
   keySource: 'workspace' | 'server';
   inFallbackOrder: boolean;

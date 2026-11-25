@@ -137,21 +137,35 @@ describe('OpenAI-compatible AI providers', () => {
     assert.ok(!models.includes('nvidia/nv-embedqa-e5-v5'));
   });
 
-  it('discovers Google Gemini generateContent models from /v1beta/models', async () => {
+  it('discovers Google Gemini generateContent models and filters out non-chat preview/image/research models', async () => {
     const models = await discoverRemoteModels(
       config('google'),
       async (url) => {
         assert.ok(String(url).includes('/v1beta/models'));
         return new Response(JSON.stringify({
           models: [
-            { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
             { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+            { name: 'models/antigravity-preview-05-2026', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/deep-research-max-preview-04-2026', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-computer-use-preview-10-2025', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-3-pro-image-preview', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash-native-audio-dialog', supportedGenerationMethods: ['generateContent'] },
           ],
         }), { status: 200 });
       },
     );
 
-    assert.ok(models.includes('gemini-4-hydrogen'));
+    assert.ok(models.includes('gemini-3.8-flash'));
+    assert.ok(models.includes('gemini-2.5-flash'));
     assert.ok(!models.includes('gemini-embedding-001'));
+    assert.ok(!models.includes('antigravity-preview-05-2026'));
+    assert.ok(!models.includes('deep-research-max-preview-04-2026'));
+    assert.ok(!models.includes('gemini-2.5-computer-use-preview-10-2025'));
+    assert.ok(!models.includes('gemini-2.5-flash-image'));
+    assert.ok(!models.includes('gemini-3-pro-image-preview'));
+    assert.ok(!models.includes('gemini-2.5-flash-native-audio-dialog'));
   });
 });

@@ -7,7 +7,7 @@ import { actorOf, h, parse, requestBase } from '../middleware.ts';
 import type { createAuthMiddleware } from '../middleware.ts';
 
 const Tier = z.enum(['smart', 'balanced', 'economy']);
-const AiProvider = z.enum(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
+const AiProvider = z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'Invalid AI provider ID');
 const WorkspaceBody = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   businessType: z.string().max(80).optional(),
@@ -135,6 +135,77 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
       if (recent.length >= 3) throw badRequest('Wait a minute before scanning models again.');
       aiTestHits.set(id, [...recent, now]);
       res.json({ result: await svc.llm.discoverWorkingModels(id) });
+    }),
+  );
+
+  // Workspace-level encrypted external & custom API keys
+  r.get('/ai/keys', admin, (req, res) => {
+    res.json({ keys: svc.llm.listExternalKeys(req.ws!.id) });
+  });
+
+  r.post(
+    '/ai/keys',
+    admin,
+    h(async (req, res) => {
+      const b = parse(
+        z.object({
+          providerId: AiProvider.optional(),
+          name: z.string().trim().min(1).max(80),
+          baseUrl: z.string().trim().min(8).max(300),
+          apiKey: z.string().trim().min(4).max(500),
+          defaultModel: z.string().trim().max(160).nullable().optional(),
+        }),
+        req.body,
+      );
+      const key = svc.llm.addExternalKey(req.ws!.id, b, actorOf(req).id);
+      res.status(201).json({ key });
+    }),
+  );
+
+  r.delete(
+    '/ai/keys/:keyId',
+    admin,
+    (req, res) => {
+      svc.llm.removeExternalKey(req.ws!.id, String(req.params.keyId));
+      res.json({ ok: true });
+    },
+  );
+
+  // API Key & Model Playground (supports both saved providers and ad-hoc external keys)
+  const PlaygroundBase = {
+    providerId: AiProvider.nullable().optional(),
+    providerType: z.enum(['openai', 'google']).optional(),
+    baseUrl: z.string().trim().max(300).nullable().optional(),
+    apiKey: z.string().trim().max(500).nullable().optional(),
+    model: z.string().trim().max(160).nullable().optional(),
+  };
+
+  r.post(
+    '/ai/playground/probe',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object(PlaygroundBase), req.body);
+      res.json({ result: await svc.llm.playgroundProbe(req.ws!.id, b) });
+    }),
+  );
+
+  r.post(
+    '/ai/playground/run',
+    admin,
+    h(async (req, res) => {
+      const b = parse(
+        z.object({
+          ...PlaygroundBase,
+          system: z.string().max(2000).nullable().optional(),
+          prompt: z.string().trim().min(1).max(8000),
+          temperature: z.number().min(0).max(2).optional(),
+          maxOutputTokens: z.number().int().min(16).max(4096).optional(),
+          json: z.boolean().optional(),
+          testTools: z.boolean().optional(),
+        }),
+        req.body,
+      );
+      res.json({ result: await svc.llm.playgroundRun(req.ws!.id, b) });
     }),
   );
 

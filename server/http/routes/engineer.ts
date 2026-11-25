@@ -13,7 +13,7 @@ const Context = z
     note: z.string().max(500).optional(),
   })
   .optional();
-const AiProvider = z.enum(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
+const AiProvider = z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'Invalid AI provider ID');
 const Create = z.object({ prompt: z.string().min(3).max(8000), title: z.string().max(100).optional(), source: z.enum(['web', 'vscode']).optional(), context: Context, aiProvider: AiProvider.nullable().optional(), aiModel: z.string().trim().max(160).nullable().optional() });
 const Answers = z.object({ answers: z.array(z.object({ id: z.string().max(40), answer: z.string().max(1000) })).max(8) });
 const Message = z.object({ text: z.string().min(2).max(8000) });

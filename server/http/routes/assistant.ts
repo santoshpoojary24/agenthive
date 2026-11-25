@@ -5,7 +5,7 @@ import { actorOf, h, parse } from '../middleware.ts';
 import type { createAuthMiddleware } from '../middleware.ts';
 import { limitsFor } from '../limits.ts';
 
-const AiProvider = z.enum(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
+const AiProvider = z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'Invalid AI provider ID');
 
 /** The Assistant (admins only, because it builds automations and hires employees on their behalf): describe what you want in plain words, get a draft automation. Conversations are private to each person. */
 export function assistantRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddleware>): Router {

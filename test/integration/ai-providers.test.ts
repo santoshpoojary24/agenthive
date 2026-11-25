@@ -429,3 +429,172 @@ describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', 
     }
   });
 });
+
+describe('working-only models, external API keys & Playground', () => {
+  it('filters out broken/unavailable models from catalog, manages encrypted external keys, and runs Playground probes/prompts', async () => {
+    const adhocSecret = 'gsk_adhoc_secret_998877';
+    const savedSecret = 'gsk_saved_secret_112233';
+    const badSecret = 'gsk_bad_secret_000000';
+    const h = await createHarness({
+      realProviders: true,
+      fetcher: async (input, init) => {
+        const url = String(input);
+        const auth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? (init?.headers as Record<string, string> | undefined)?.Authorization ?? '');
+        if (url.endsWith('/models')) {
+          if (url.includes('api.groq.com')) {
+            return new Response(JSON.stringify({
+              data: [
+                { id: 'llama-3.3-70b-versatile' },
+                { id: 'broken-model-404' },
+                { id: 'whisper-large-v3' },
+              ],
+            }), { status: 200 });
+          }
+          return new Response(JSON.stringify({
+            data: [
+              { id: 'meta/llama-3.3-70b-instruct' },
+              { id: 'broken-model-404' },
+              { id: 'antigravity-preview-05-2026' },
+            ],
+          }), { status: 200 });
+        }
+        if (url.endsWith('/chat/completions')) {
+          if (auth.includes(badSecret)) {
+            return new Response(`Invalid API key ${badSecret}`, { status: 401 });
+          }
+          const body = JSON.parse(String(init?.body));
+          if (body.model === 'broken-model-404') {
+            return new Response(JSON.stringify({ error: { message: 'Model not deployed' } }), { status: 404 });
+          }
+          return new Response(JSON.stringify({
+            model: body.model,
+            choices: [{
+              message: {
+                content: '{"status":"ok"}',
+                ...(body.tools ? { tool_calls: [{ id: 'tc_1', function: { name: 'ping_tool', arguments: '{"message":"pong"}' } }] } : {}),
+              },
+              finish_reason: 'stop',
+            }],
+            usage: { prompt_tokens: 9, completion_tokens: 6 },
+          }), { status: 200 });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      },
+      overrides: {
+        aiProviders: {
+          order: ['nvidia'],
+          providers: [provider('nvidia', 'nvidia-test-key')],
+        },
+      },
+    });
+    try {
+      const { client, w, wid } = await h.workspace();
+
+      // 1. Catalog excludes broken-model-404 and non-chat models (antigravity-preview-05-2026)
+      const catalog = await client.get(w('/ai/models'));
+      assert.equal(catalog.status, 200);
+      const nvidia = catalog.body.providers.find((p: any) => p.id === 'nvidia');
+      assert.ok(nvidia.models.includes('meta/llama-3.3-70b-instruct'));
+      assert.ok(!nvidia.models.includes('broken-model-404'));
+      assert.ok(!nvidia.models.includes('antigravity-preview-05-2026'));
+
+      // 2. External key validation rejects bad schemes and credentialed URLs via validateUrlShape
+      const badScheme = await client.post(w('/ai/keys'), {
+        providerId: 'custom',
+        name: 'Bad Scheme',
+        baseUrl: 'ftp://invalid.example/v1',
+        apiKey: savedSecret,
+      });
+      assert.equal(badScheme.status, 400);
+
+      const userinfoUrl = await client.post(w('/ai/keys'), {
+        providerId: 'custom',
+        name: 'Userinfo URL',
+        baseUrl: 'https://user:pass@api.example.com/v1',
+        apiKey: savedSecret,
+      });
+      assert.equal(userinfoUrl.status, 400);
+
+      // 3. Save encrypted custom external key (Groq) and verify secret is masked
+      const createdKey = await client.post(w('/ai/keys'), {
+        providerId: 'groq',
+        name: 'Groq Cloud',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        apiKey: savedSecret,
+        defaultModel: 'llama-3.3-70b-versatile',
+      });
+      assert.equal(createdKey.status, 201, JSON.stringify(createdKey.body));
+      assert.equal(createdKey.body.key.providerId, 'groq');
+      assert.ok(!JSON.stringify(createdKey.body).includes(savedSecret));
+
+      const listed = await client.get(w('/ai/keys'));
+      assert.equal(listed.status, 200);
+      assert.equal(listed.body.keys.length, 1);
+      assert.ok(!JSON.stringify(listed.body).includes(savedSecret));
+
+      // 4. Custom external provider appears in /ai/models (only working models) & routes AI calls
+      const catalogWithGroq = await client.get(w('/ai/models'));
+      const groq = catalogWithGroq.body.providers.find((p: any) => p.id === 'groq');
+      assert.ok(groq);
+      assert.equal(groq.isExternal, true);
+      assert.ok(groq.models.includes('llama-3.3-70b-versatile'));
+      assert.ok(!groq.models.includes('broken-model-404'));
+
+      const setPref = await client.put(w('/ai/provider'), { provider: 'groq', model: 'llama-3.3-70b-versatile' });
+      assert.equal(setPref.status, 200, JSON.stringify(setPref.body));
+
+      const routed = await h.svc.llm.generate(
+        { workspaceId: wid, purpose: 'external-provider-route-test' },
+        { system: 'Hi', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced' },
+      );
+      assert.equal(routed.provider, 'groq');
+      assert.equal(routed.model, 'llama-3.3-70b-versatile');
+
+      // 5. Playground probes an ad-hoc external key before saving
+      const probe = await client.post(w('/ai/playground/probe'), {
+        providerType: 'openai',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        apiKey: adhocSecret,
+      });
+      assert.equal(probe.status, 200, JSON.stringify(probe.body));
+      assert.equal(probe.body.result.ok, true);
+      assert.ok(probe.body.result.workingModels.some((m: any) => m.model === 'llama-3.3-70b-versatile'));
+      assert.ok(probe.body.result.failedModels.some((m: any) => m.model === 'broken-model-404'));
+
+      // 6. Playground runs prompt with tools + JSON mode and redacts secret on 401 errors
+      const runOk = await client.post(w('/ai/playground/run'), {
+        providerType: 'openai',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        apiKey: adhocSecret,
+        model: 'llama-3.3-70b-versatile',
+        prompt: 'Test ping tool',
+        json: true,
+        testTools: true,
+      });
+      assert.equal(runOk.status, 200);
+      assert.equal(runOk.body.result.ok, true);
+      assert.equal(runOk.body.result.toolCalls[0].name, 'ping_tool');
+      assert.ok(runOk.body.result.latencyMs >= 0);
+
+      const runFail = await client.post(w('/ai/playground/run'), {
+        providerType: 'openai',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        apiKey: badSecret,
+        model: 'llama-3.3-70b-versatile',
+        prompt: 'Should fail auth',
+      });
+      assert.equal(runFail.status, 200);
+      assert.equal(runFail.body.result.ok, false);
+      assert.equal(runFail.body.result.kind, 'auth');
+      assert.ok(!String(runFail.body.result.error).includes(badSecret));
+
+      // 7. Deleting external key removes it cleanly
+      const del = await client.del(w(`/ai/keys/${createdKey.body.key.id}`));
+      assert.equal(del.status, 200);
+      const afterDel = await client.get(w('/ai/keys'));
+      assert.equal(afterDel.body.keys.length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+});
