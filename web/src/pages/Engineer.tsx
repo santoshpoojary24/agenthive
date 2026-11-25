@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CircleHelp, Code2, Eye, History, ListChecks, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus, Workflow } from 'lucide-react';
+import { CircleHelp, Code2, Eye, History, ListChecks, MessageSquarePlus, Plus, Sparkles, Terminal, Trash2, UserPlus, Workflow } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
@@ -16,7 +16,6 @@ import { Composer } from './assistant/Chat';
 import { EditorsPanel } from './engineer/Editors';
 import { Thread } from './engineer/Thread';
 import { WorkflowEditor } from './engineer/WorkflowEditor';
-import { StaffBadge } from '../ui/badge';
 import { AiModelPicker } from '../ui/AiModelPicker';
 import { GuidedTour, type GuidedTourStep, useGuidedTour } from '../ui/GuidedTour';
 
@@ -117,10 +116,6 @@ function Start({
   profiles,
   templates,
   selectedProfileId,
-  onSelectProfile,
-  onAddEngineer,
-  onEditEngineer,
-  onDeleteEngineer,
   liveSessions,
   onOpenSession,
   workflowSteps,
@@ -133,10 +128,6 @@ function Start({
   profiles: EngProfile[];
   templates: EngProfileTemplate[];
   selectedProfileId: string;
-  onSelectProfile: (id: string) => void;
-  onAddEngineer: () => void;
-  onEditEngineer: (p: EngProfile) => void;
-  onDeleteEngineer: (p: EngProfile) => void;
   liveSessions: EngSession[];
   onOpenSession: (id: string) => void;
   workflowSteps: EngWorkflowStep[];
@@ -184,86 +175,6 @@ function Start({
             Add an AI provider key in Settings → AI first.
           </Notice>
         )}
-
-        <div className="mt-6 rounded-xl border border-line bg-panel p-4" data-testid="eng-profile-picker">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold">Engineers for your work</h3>
-              <p className="text-xs text-muted">
-                {activeProfile ? `Selected: ${activeProfile.name} — ${activeProfile.specialty}` : 'Select an Engineer specialist or add your own based on your work.'}
-              </p>
-            </div>
-            <Button size="sm" variant="secondary" icon={<UserPlus size={14} />} onClick={onAddEngineer}>
-              Add Engineer
-            </Button>
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => onSelectProfile('')}
-              className={clsx(
-                'flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors',
-                selectedProfileId === '' ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
-              )}
-            >
-              <StaffBadge name="General" color="#0E8A6B" size={28} />
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold">Default AI Team</p>
-                <p className="line-clamp-2 text-[11.5px] text-muted">Adapts automatically to websites, APIs, apps & scripts</p>
-              </div>
-            </button>
-            {profiles.map((p) => {
-              const on = selectedProfileId === p.id;
-              return (
-                <div
-                  key={p.id}
-                  className={clsx(
-                    'group relative flex items-start gap-2.5 rounded-lg border p-2.5 transition-colors',
-                    on ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
-                  )}
-                >
-                  <button type="button" onClick={() => onSelectProfile(p.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-left">
-                    <StaffBadge name={p.name} color={p.avatarColor} size={28} />
-                    <div className="min-w-0 pr-8">
-                      <p className="truncate text-xs font-semibold">
-                        {p.name} <span className="font-normal text-brand">· Custom</span>
-                      </p>
-                      <p className="line-clamp-2 text-[11.5px] text-muted">{p.specialty}</p>
-                    </div>
-                  </button>
-                  <div className="absolute right-1.5 top-1.5 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                    <IconButton label={`Edit ${p.name}`} size="sm" onClick={() => onEditEngineer(p)}>
-                      <Pencil size={12} />
-                    </IconButton>
-                    <IconButton label={`Delete ${p.name}`} size="sm" onClick={() => onDeleteEngineer(p)}>
-                      <Trash2 size={12} />
-                    </IconButton>
-                  </div>
-                </div>
-              );
-            })}
-            {templates.map((t) => {
-              const on = selectedProfileId === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onSelectProfile(t.id)}
-                  className={clsx(
-                    'flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors',
-                    on ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
-                  )}
-                >
-                  <StaffBadge name={t.name} color={t.avatarColor} size={28} />
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold">{t.name}</p>
-                    <p className="line-clamp-2 text-[11.5px] text-muted">{t.specialty}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
         <div className="mt-5">
           <Composer
@@ -567,14 +478,6 @@ export default function Engineer() {
             profiles={profilesQ.data?.profiles ?? []}
             templates={profilesQ.data?.templates ?? []}
             selectedProfileId={selectedProfileId}
-            onSelectProfile={(id) => {
-              setSelectedProfileId(id);
-              const prof = (profilesQ.data?.profiles ?? []).find((p) => p.id === id);
-              if (prof?.aiProvider) setDraftAi({ provider: prof.aiProvider, model: prof.aiModel ?? '' });
-            }}
-            onAddEngineer={openAddEngineer}
-            onEditEngineer={openEditEngineer}
-            onDeleteEngineer={(p) => void removeEngineerProfile(p)}
             liveSessions={(sessionsQ.data?.sessions ?? []).filter((s) => isLive(s.status))}
             onOpenSession={pick}
             workflowSteps={activeWorkflowSteps}
