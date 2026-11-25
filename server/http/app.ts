@@ -138,8 +138,38 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
     res.type('application/javascript').send(EMBED_JS);
   });
 
+  // Downloadable artifacts (VS Code VSIX extension & voice gateway) — always served directly with fallback roots,
+  // even if DATA_DIR points to a Render persistent disk or before a fresh Vite build.
+  const webRootCandidates = [
+    opts.webRoot,
+    path.resolve(config.dataDir, '..', 'dist', 'web'),
+    path.resolve(process.cwd(), 'dist', 'web'),
+  ].filter((d): d is string => Boolean(d));
+  const webRoot = webRootCandidates.find((d) => fs.existsSync(path.join(d, 'index.html'))) ?? webRootCandidates[0]!;
+
+  const DOWNLOADABLE: Record<string, { type: string }> = {
+    'agenthive-vscode.vsix': { type: 'application/vsix' },
+    'agenthive-gateway.mjs': { type: 'application/javascript' },
+  };
+  app.get('/downloads/:file', (req, res) => {
+    const file = path.basename(String(req.params.file || ''));
+    const meta = DOWNLOADABLE[file];
+    if (!meta) return res.status(404).type('text/plain').send('Download not found.');
+    const candidates = [
+      path.join(webRoot, 'downloads', file),
+      path.resolve(process.cwd(), 'dist', 'web', 'downloads', file),
+      path.resolve(process.cwd(), 'web', 'public', 'downloads', file),
+    ];
+    const found = candidates.find((p) => fs.existsSync(p));
+    if (!found) return res.status(404).type('text/plain').send('Download file is missing on server.');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+    res.type(meta.type);
+    return res.sendFile(found);
+  });
+
   // Single-page app
-  const webRoot = opts.webRoot ?? path.resolve(config.dataDir, '..', 'dist', 'web');
   if (fs.existsSync(path.join(webRoot, 'index.html'))) {
     // The service worker must never be cached for long, or a fixed worker would not reach people.
     app.get('/sw.js', (_req, res) => {
@@ -165,7 +195,7 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(webRoot, 'index.html'));
     });
-    app.get(/^\/(?!api\/|hooks\/|webhooks\/|voice\/|a\/).*/, (_req, res) => {
+    app.get(/^\/(?!api\/|hooks\/|webhooks\/|voice\/|a\/|downloads\/).*/, (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(webRoot, 'index.html'));
     });

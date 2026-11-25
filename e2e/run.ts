@@ -1640,7 +1640,12 @@ await step('Connecting VS Code: the page shows the code, the owner approves, the
   await page.getByRole('button', { name: 'VS Code' }).click();
   const row = page.locator('[data-testid=eng-tokens] li').filter({ hasText: 'VS Code on the studio laptop' });
   await row.waitFor();
-  assert.ok((await page.getByText('code --install-extension agenthive-vscode.vsix').count()) > 0, 'how to install is shown');
+  assert.ok((await page.getByText(/code --install-extension/).count()) > 0, 'how to install is shown');
+  const vsixRes = await page.request.get(`${h.baseUrl}/downloads/agenthive-vscode.vsix`);
+  assert.equal(vsixRes.status(), 200);
+  const vsixBuf = await vsixRes.body();
+  assert.equal(vsixBuf[0], 0x50);
+  assert.equal(vsixBuf[1], 0x4b);
   await snap('101-engineer-editors');
   await row.getByRole('button', { name: /Disconnect/ }).click();
   await page.getByRole('dialog').filter({ hasText: 'It stops working at once' }).getByRole('button', { name: 'Disconnect', exact: true }).click();

@@ -45,15 +45,48 @@ export function EditorsPanel() {
         </h3>
         <ol className="mt-3 space-y-3.5">
           <Step n={1} title="Get the extension">
-            <a href="/downloads/agenthive-vscode.vsix" download className="font-medium text-brand underline-offset-2 hover:underline">
-              Download agenthive-vscode.vsix
-            </a>{' '}
-            and install it:
-            <span className="mt-1.5 flex items-center gap-2 rounded-lg bg-panel2 px-3 py-2 font-mono text-[12.5px] text-ink">
-              <span className="min-w-0 flex-1 truncate">code --install-extension agenthive-vscode.vsix</span>
-              <CopyButton text="code --install-extension agenthive-vscode.vsix" label="Copy" />
-            </span>
-            Or in VS Code: Extensions, the “…” menu, “Install from VSIX…”.
+            <div className="space-y-2">
+              <div>
+                <a
+                  href="/downloads/agenthive-vscode.vsix"
+                  download="agenthive-vscode.vsix"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-hover"
+                >
+                  Download agenthive-vscode.vsix
+                </a>
+              </div>
+              <p className="text-xs text-muted">
+                Install directly from your website (no Downloads folder needed):
+              </p>
+              <div className="space-y-1.5">
+                <span className="flex items-center gap-2 rounded-lg bg-panel2 px-3 py-2 font-mono text-[12px] text-ink">
+                  <span className="shrink-0 text-[10px] uppercase text-faint">Win</span>
+                  <span className="min-w-0 flex-1 truncate">{`Invoke-WebRequest "${address}/downloads/agenthive-vscode.vsix" -OutFile "$env:TEMP\\agenthive-vscode.vsix"; code --install-extension "$env:TEMP\\agenthive-vscode.vsix"`}</span>
+                  <CopyButton
+                    text={`Invoke-WebRequest "${address}/downloads/agenthive-vscode.vsix" -OutFile "$env:TEMP\\agenthive-vscode.vsix"; code --install-extension "$env:TEMP\\agenthive-vscode.vsix"`}
+                    label="Copy"
+                  />
+                </span>
+                <span className="flex items-center gap-2 rounded-lg bg-panel2 px-3 py-2 font-mono text-[12px] text-ink">
+                  <span className="shrink-0 text-[10px] uppercase text-faint">Mac/Linux</span>
+                  <span className="min-w-0 flex-1 truncate">{`curl -fsSL "${address}/downloads/agenthive-vscode.vsix" -o /tmp/agenthive-vscode.vsix && code --install-extension /tmp/agenthive-vscode.vsix`}</span>
+                  <CopyButton
+                    text={`curl -fsSL "${address}/downloads/agenthive-vscode.vsix" -o /tmp/agenthive-vscode.vsix && code --install-extension /tmp/agenthive-vscode.vsix`}
+                    label="Copy"
+                  />
+                </span>
+              </div>
+              <p className="text-xs text-muted">
+                Or after downloading manually into your Downloads folder:
+              </p>
+              <span className="flex items-center gap-2 rounded-lg bg-panel2 px-3 py-2 font-mono text-[12px] text-ink">
+                <span className="min-w-0 flex-1 truncate">code --install-extension &quot;$HOME/Downloads/agenthive-vscode.vsix&quot;</span>
+                <CopyButton text='code --install-extension "$HOME/Downloads/agenthive-vscode.vsix"' label="Copy" />
+              </span>
+              <p className="text-xs text-muted">
+                Or in VS Code GUI (recommended if <code className="font-mono">code</code> command is not in PATH): Extensions (Ctrl+Shift+X) → “…” menu → <strong>Install from VSIX…</strong> and pick the downloaded <code className="font-mono">agenthive-vscode.vsix</code> file.
+              </p>
+            </div>
           </Step>
           <Step n={2} title="Sign in from VS Code">
             Run “AgentHive: Sign In” (Ctrl or Cmd + Shift + P). When it asks for the server address, give it this one:

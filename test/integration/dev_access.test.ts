@@ -279,4 +279,17 @@ describe('abuse of the public handshake', () => {
     for (let i = 0; i < 50; i++) polls.push((await t.post('/api/device/token', { deviceCode: 'q'.repeat(43) })).status);
     assert.ok(polls.includes(429), 'and so does the polling limit');
   });
+
+  it('serves the packaged VS Code extension .vsix binary directly without SPA HTML fallback', async () => {
+    const okRes = await fetch(`${h.baseUrl}/downloads/agenthive-vscode.vsix`);
+    assert.equal(okRes.status, 200);
+    assert.match(okRes.headers.get('content-disposition') ?? '', /agenthive-vscode\.vsix/);
+    const buf = Buffer.from(await okRes.arrayBuffer());
+    assert.ok(buf.length > 5000, 'VSIX file is non-empty binary archive');
+    assert.equal(buf[0], 0x50, 'starts with ZIP PK header P');
+    assert.equal(buf[1], 0x4b, 'starts with ZIP PK header K');
+
+    const miss = await fetch(`${h.baseUrl}/downloads/does-not-exist.vsix`);
+    assert.equal(miss.status, 404);
+  });
 });
