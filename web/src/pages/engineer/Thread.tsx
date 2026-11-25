@@ -99,7 +99,7 @@ export function Thread({ sid }: { sid: string }) {
           {s.profileName && <Pill tone="brand">{s.profileName}</Pill>}
           {s.source === 'vscode' && <Pill tone="neutral">From VS Code</Pill>}
         </div>
-        <RoleStrip stage={s.stage} status={s.status} activityBy={activityBy} />
+        <RoleStrip stage={s.stage} status={s.status} activityBy={activityBy} steps={s.workflowSteps} activeStepIndex={s.activeStepIndex} />
       </div>
 
       <div
@@ -118,6 +118,7 @@ export function Thread({ sid }: { sid: string }) {
             status={s.status}
             activity={activity}
             activityBy={activityBy}
+            stepName={s.activeStepName}
             filesCount={t.files.length}
             plannedCount={plannedCount}
           />

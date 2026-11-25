@@ -1,32 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Download, Eye, EyeOff, FileCode2, Monitor, Send, Smartphone } from 'lucide-react';
-import { activeRole, answersToSend, buildWebsitePreviewHtml, downloadName, ROLES, sizeLabel, type EngFile, type EngFileMeta, type EngQuestion, type EngStage, type EngStatus } from '../../lib/engineer';
+import { activeRole, answersToSend, buildWebsitePreviewHtml, downloadName, ROLES, sizeLabel, type EngFile, type EngFileMeta, type EngQuestion, type EngSessionStepRef, type EngStage, type EngStatus } from '../../lib/engineer';
 import { Button, CopyButton, Input, Notice, Spinner } from '../../ui/kit';
 import { useToast } from '../../ui/toast';
 import { ROLE_COLOR } from './Blocks';
 
-/** The roles in the team, with the one that is working lit up. */
-export function RoleStrip({ stage, status, activityBy }: { stage: EngStage; status: EngStatus; activityBy?: string | null }) {
+/** The roles/steps in the AI Engineer workflow, with the one that is working lit up. */
+export function RoleStrip({
+  stage,
+  status,
+  activityBy,
+  steps,
+  activeStepIndex,
+}: {
+  stage: EngStage;
+  status: EngStatus;
+  activityBy?: string | null;
+  steps?: EngSessionStepRef[];
+  activeStepIndex?: number | null;
+}) {
   const active = activeRole(stage, status, activityBy);
   const doneAll = status === 'done';
+  const items: { key: string; label: string; role: string; on: boolean }[] =
+    steps && steps.length > 0
+      ? steps.map((st, idx) => ({
+          key: st.id,
+          label: st.name,
+          role: st.role,
+          on: status === 'running' && (activeStepIndex !== null && activeStepIndex !== undefined ? idx === activeStepIndex : st.role === active),
+        }))
+      : ROLES.map((r) => ({ key: r, label: r, role: r, on: r === active }));
+
   return (
     <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" aria-label="The team" data-testid="eng-roles">
-      {ROLES.map((r, i) => {
-        const on = r === active;
+      {items.map((item, i) => {
+        const on = item.on;
         return (
-          <li key={r} className="flex items-center gap-1.5" aria-current={on ? 'step' : undefined}>
+          <li key={item.key} className="flex items-center gap-1.5" aria-current={on ? 'step' : undefined}>
             <span
               data-testid="eng-role-pill"
-              data-role-name={r}
+              data-role-name={item.role}
               data-active={on ? 'true' : 'false'}
               className={clsx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors', on ? 'border-transparent text-white shadow-sm' : doneAll ? 'border-line bg-panel2 text-ink' : 'border-line bg-panel text-muted')}
-              style={on ? { background: ROLE_COLOR[r] } : undefined}
+              style={on ? { background: ROLE_COLOR[item.role] ?? ROLE_COLOR.Developer } : undefined}
             >
               {on && <Spinner className="size-3" />}
-              {r}
+              {item.label}
             </span>
-            {i < ROLES.length - 1 && (
+            {i < items.length - 1 && (
               <span className="text-faint" aria-hidden>
                 ›
               </span>

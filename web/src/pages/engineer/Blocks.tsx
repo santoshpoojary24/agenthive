@@ -231,15 +231,28 @@ export function Transcript({ events, onOpenFile }: { events: EngEvent[]; onOpenF
             ))}
           </Notice>
         ) : (
-          <div key={b.key} className="flex gap-3" data-testid="eng-role" data-role={b.agent}>
-            <StaffBadge name={b.agent} color={ROLE_COLOR[b.agent] ?? ROLE_COLOR.System} size={32} />
-            <div className="min-w-0 flex-1 space-y-2.5">
-              <p className="text-sm font-semibold leading-8">{b.agent}</p>
-              {b.events.map((e) => (
-                <Item key={e.id} e={e} onOpenFile={onOpenFile} />
-              ))}
-            </div>
-          </div>
+          (() => {
+            const stepName = b.events.find((ev) => typeof ev.data?.stepName === 'string' && ev.data.stepName.trim() && ev.data.stepName !== b.agent)?.data?.stepName as string | undefined;
+            return (
+              <div key={b.key} className="flex gap-3" data-testid="eng-role" data-role={b.agent}>
+                <StaffBadge name={stepName || b.agent} color={ROLE_COLOR[b.agent] ?? ROLE_COLOR.System} size={32} />
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <p className="text-sm font-semibold leading-8">
+                    {stepName ? (
+                      <>
+                        {stepName} <span className="text-xs font-normal text-muted">· {b.agent}</span>
+                      </>
+                    ) : (
+                      b.agent
+                    )}
+                  </p>
+                  {b.events.map((e) => (
+                    <Item key={e.id} e={e} onOpenFile={onOpenFile} />
+                  ))}
+                </div>
+              </div>
+            );
+          })()
         ),
       )}
     </div>

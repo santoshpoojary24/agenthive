@@ -3,6 +3,40 @@
 
 export type EngStatus = 'running' | 'awaiting_answer' | 'done' | 'failed' | 'cancelled';
 export type EngStage = 'manager' | 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
+export type WorkflowRole = 'Manager' | 'Analyst' | 'Architect' | 'Developer' | 'Tester' | 'Reviewer';
+
+export interface EngWorkflowStep {
+  id: string;
+  name: string;
+  role: WorkflowRole;
+  enabled: boolean;
+  specialty: string;
+  instructions: string;
+  profileId: string | null;
+  aiProvider: string | null;
+  aiModel: string | null;
+}
+
+export interface EngWorkflow {
+  name: string;
+  steps: EngWorkflowStep[];
+  isDefault: boolean;
+  updatedAt?: string;
+}
+
+export interface EngWorkflowPreset {
+  id: string;
+  name: string;
+  description: string;
+  audience: string;
+  steps: Omit<EngWorkflowStep, 'profileId' | 'aiProvider' | 'aiModel'>[];
+}
+
+export interface EngSessionStepRef {
+  id: string;
+  name: string;
+  role: WorkflowRole;
+}
 
 export interface EngQuestion {
   id: string;
@@ -21,6 +55,9 @@ export interface EngSession {
   aiModel?: string | null;
   profileId?: string | null;
   profileName?: string | null;
+  workflowSteps?: EngSessionStepRef[];
+  activeStepIndex?: number | null;
+  activeStepName?: string | null;
   error: string | null;
   llmCalls: number;
   questions?: EngQuestion[];
@@ -268,4 +305,87 @@ export function buildWebsitePreviewHtml(
   }
 
   return { entryPath: entry.path, html, htmlPaths: htmlFiles.map((f) => f.path) };
+}
+
+/* ------------------------------ workflow editing helpers (pure) ------------------------------ */
+
+export const WORKFLOW_ROLE_LIST: WorkflowRole[] = ['Manager', 'Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer'];
+
+export const WORKFLOW_ROLE_DETAILS: Record<WorkflowRole, { description: string; defaultSpecialty: string; color: string }> = {
+  Manager: {
+    description: 'Chats directly on greetings & questions; hands real build requests to the team.',
+    defaultSpecialty: 'Triage, direct conversation & build handoff',
+    color: '#1A7F64',
+  },
+  Analyst: {
+    description: 'Reviews requirements, lists smart assumptions, and asks clarifying questions.',
+    defaultSpecialty: 'Requirements analysis & clarifying questions',
+    color: '#2F6FED',
+  },
+  Architect: {
+    description: 'Selects stack & plans every project file in dependency order.',
+    defaultSpecialty: 'System architecture & file planning',
+    color: '#7A4FD0',
+  },
+  Developer: {
+    description: 'Writes application code, styles, UI, config, and docs.',
+    defaultSpecialty: 'Full application code implementation',
+    color: '#0E8A6B',
+  },
+  Tester: {
+    description: 'Authors automated test suites for normal, edge, and failure cases.',
+    defaultSpecialty: 'Automated test authoring & verification cases',
+    color: '#C26A00',
+  },
+  Reviewer: {
+    description: 'Audits all files for bugs, mismatched imports, and security issues.',
+    defaultSpecialty: 'Code review, bug audit & security checks',
+    color: '#B83A5B',
+  },
+};
+
+export function createWorkflowStep(
+  role: WorkflowRole,
+  overrides: Partial<EngWorkflowStep> = {},
+): EngWorkflowStep {
+  return {
+    id: overrides.id ?? `wf_${role.toLowerCase()}_${Math.random().toString(36).slice(2, 8)}`,
+    name: overrides.name ?? role,
+    role,
+    enabled: overrides.enabled ?? true,
+    specialty: overrides.specialty ?? WORKFLOW_ROLE_DETAILS[role].defaultSpecialty,
+    instructions: overrides.instructions ?? '',
+    profileId: overrides.profileId ?? null,
+    aiProvider: overrides.aiProvider ?? null,
+    aiModel: overrides.aiModel ?? null,
+  };
+}
+
+export function moveWorkflowStep(steps: EngWorkflowStep[], index: number, delta: -1 | 1): EngWorkflowStep[] {
+  const nextIdx = index + delta;
+  if (index < 0 || index >= steps.length || nextIdx < 0 || nextIdx >= steps.length) return steps;
+  const copy = [...steps];
+  const [item] = copy.splice(index, 1);
+  copy.splice(nextIdx, 0, item!);
+  return copy;
+}
+
+export function insertWorkflowStep(steps: EngWorkflowStep[], step: EngWorkflowStep, afterIndex?: number): EngWorkflowStep[] {
+  if (steps.length >= 15) return steps;
+  if (afterIndex === undefined || afterIndex < 0 || afterIndex >= steps.length) return [...steps, step];
+  const copy = [...steps];
+  copy.splice(afterIndex + 1, 0, step);
+  return copy;
+}
+
+export function removeWorkflowStep(steps: EngWorkflowStep[], id: string): EngWorkflowStep[] {
+  const remaining = steps.filter((s) => s.id !== id);
+  if (!remaining.some((s) => s.enabled)) return steps;
+  return remaining;
+}
+
+export function toggleWorkflowStep(steps: EngWorkflowStep[], id: string): EngWorkflowStep[] {
+  const next = steps.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s));
+  if (!next.some((s) => s.enabled)) return steps;
+  return next;
 }

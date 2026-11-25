@@ -25,6 +25,21 @@ const ProfileBody = z.object({
   aiProvider: AiProvider.nullable().optional(),
   aiModel: z.string().trim().max(160).nullable().optional(),
 });
+const WorkflowStep = z.object({
+  id: z.string().trim().min(1).max(48),
+  name: z.string().trim().min(1).max(60),
+  role: z.enum(['Manager', 'Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer']),
+  enabled: z.boolean(),
+  specialty: z.string().max(140).optional(),
+  instructions: z.string().max(2000).optional(),
+  profileId: z.string().trim().max(64).nullable().optional(),
+  aiProvider: AiProvider.nullable().optional(),
+  aiModel: z.string().trim().max(160).nullable().optional(),
+});
+const WorkflowBody = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  steps: z.array(WorkflowStep).min(1).max(15),
+});
 const Answers = z.object({ answers: z.array(z.object({ id: z.string().max(40), answer: z.string().max(1000) })).max(8) });
 const Message = z.object({ text: z.string().min(2).max(8000) });
 const Poll = z.object({ after: z.coerce.number().int().min(0).default(0), wait: z.coerce.number().int().min(0).max(30).default(0) });
@@ -53,6 +68,10 @@ export function engineerRoutes(svc: Services, mw: ReturnType<typeof createAuthMi
     svc.engineer.deleteProfile(req.ws!.id, String(req.params.profileId));
     res.json({ ok: true });
   });
+
+  r.get('/engineer/workflow', member, (req, res) => res.json(svc.engineer.getWorkflow(req.ws!.id)));
+  r.put('/engineer/workflow', member, (req, res) => res.json(svc.engineer.saveWorkflow(req.ws!.id, actor(req), parse(WorkflowBody, req.body))));
+  r.delete('/engineer/workflow', member, (req, res) => res.json(svc.engineer.resetWorkflow(req.ws!.id, actor(req))));
 
   r.get('/engineer/sessions', member, (req, res) => res.json({ sessions: svc.engineer.list(req.ws!.id, req.user!.id) }));
 

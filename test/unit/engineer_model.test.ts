@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { activeRole, answersToSend, backoffMs, buildBlocks, buildWebsitePreviewHtml, downloadName, filesTouched, isLive, liveActivity, mergeEvents, normalizeCode, sizeLabel, statusLabel, type EngEvent } from '../../web/src/lib/engineer.ts';
+import { activeRole, answersToSend, backoffMs, buildBlocks, buildWebsitePreviewHtml, createWorkflowStep, downloadName, filesTouched, insertWorkflowStep, isLive, liveActivity, mergeEvents, moveWorkflowStep, normalizeCode, removeWorkflowStep, sizeLabel, statusLabel, toggleWorkflowStep, type EngEvent } from '../../web/src/lib/engineer.ts';
 
 const ev = (id: number, kind: string, agent = 'Developer', turn = 1, text = '', data: any = null): EngEvent => ({ id, turn, agent, kind, text, data, createdAt: '2026-01-01T00:00:00Z' });
 
@@ -115,5 +115,24 @@ describe('the AI Engineer chat model (web)', () => {
     assert.equal(out.entryPath, 'index.html');
     assert.match(out.html, /<style data-file="styles\.css">\s*body \{ color: navy; \}/);
     assert.match(out.html, /<script data-file="app\.js">\s*console\.log\("<\\\/script>"\);/);
+  });
+
+  it('adds, edits, reorders, toggles, and deletes AI Engineers in a workflow while keeping at least one active', () => {
+    const dev = createWorkflowStep('Developer', { id: 'dev_1', name: 'Frontend Dev' });
+    const rev = createWorkflowStep('Reviewer', { id: 'rev_1', name: 'Reviewer' });
+    const added = insertWorkflowStep([dev], rev);
+    assert.deepEqual(added.map((s) => s.id), ['dev_1', 'rev_1']);
+
+    const moved = moveWorkflowStep(added, 1, -1);
+    assert.deepEqual(moved.map((s) => s.id), ['rev_1', 'dev_1']);
+
+    // Cannot disable both active steps or remove the last active step
+    const onePaused = toggleWorkflowStep(moved, 'rev_1');
+    assert.equal(onePaused.find((s) => s.id === 'rev_1')!.enabled, false);
+    assert.equal(toggleWorkflowStep(onePaused, 'dev_1'), onePaused, 'refuses to disable the last active engineer');
+    assert.equal(removeWorkflowStep(onePaused, 'dev_1'), onePaused, 'refuses to delete the last active engineer');
+
+    const revDeleted = removeWorkflowStep(onePaused, 'rev_1');
+    assert.deepEqual(revDeleted.map((s) => s.id), ['dev_1']);
   });
 });

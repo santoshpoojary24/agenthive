@@ -73,6 +73,13 @@ export const FIXER = `${DEVELOPER}
 
 You are now fixing a file after review. Make the smallest change that resolves every listed problem, keep everything else, and return the whole file.`;
 
+export const DIRECT_DEVELOPER = `${DEVELOPER}
+
+Since this workflow goes directly to coding without a separate Architect planning step:
+- Choose a minimal, clean stack and file layout yourself.
+- Write all required files in ONE complete response in the "files" array (at most 8 files, valid relative paths, no .env).
+- Every file must be complete, runnable, and internally consistent across imports, script/style links, and element IDs.`;
+
 const str = { type: 'string' };
 const strs = { type: 'array', items: str };
 
@@ -107,6 +114,29 @@ export const SCHEMAS = {
     required: ['thinking', 'summary', 'files'],
   },
   code: { type: 'object', properties: { thinking: str, content: str, notes: str }, required: ['content'] },
+  multiCode: {
+    type: 'object',
+    properties: {
+      thinking: str,
+      summary: str,
+      stack: str,
+      howToRun: str,
+      files: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            path: str,
+            purpose: str,
+            kind: { type: 'string', enum: ['source', 'test', 'config', 'doc'] },
+            content: str,
+          },
+          required: ['path', 'content'],
+        },
+      },
+    },
+    required: ['thinking', 'files'],
+  },
   review: {
     type: 'object',
     properties: {

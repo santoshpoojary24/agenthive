@@ -9,6 +9,7 @@ interface Props {
   status: EngStatus;
   activity?: string | null;
   activityBy?: string | null;
+  stepName?: string | null;
   filesCount?: number;
   plannedCount?: number;
 }
@@ -147,7 +148,7 @@ function resolveStageMeta(stage: EngStage, status: EngStatus, activityBy?: strin
 }
 
 /** Animated status card matched to what the AI Engineer is actually doing behind the scenes. */
-export function StageAnimation({ stage, status, activity, activityBy, filesCount = 0, plannedCount = 0 }: Props) {
+export function StageAnimation({ stage, status, activity, activityBy, stepName, filesCount = 0, plannedCount = 0 }: Props) {
   const isDoneBuild = status === 'done' && stage === 'done' && filesCount > 0;
   const isRunning = status === 'running';
   const isWaiting = status === 'awaiting_answer';
@@ -203,7 +204,7 @@ export function StageAnimation({ stage, status, activity, activityBy, filesCount
               {meta.title}
             </span>
             <span className="rounded-full bg-panel2 px-2 py-0.5 text-[11px] font-medium text-muted">
-              {meta.role}
+              {stepName && stepName !== meta.role ? `${stepName} (${meta.role})` : meta.role}
             </span>
           </div>
           {isRunning && activity ? (

@@ -681,3 +681,105 @@ describe('website building recovery and custom Engineer profiles', () => {
     assert.match(calls(/Your role: MANAGER/).at(-1)!.messages[0]!.text!, /src\/slug\.ts/);
   });
 });
+
+describe('custom AI Engineer workflow per company', () => {
+  it('lets companies add, edit, disable, and delete engineers cleanly, validates rules, and executes only the configured workflow', async () => {
+    resetTeam();
+
+    // 1. Default workflow & presets
+    const wfRes0 = await owner.client.get(`/api/w/${owner.wid}/engineer/workflow`);
+    assert.equal(wfRes0.status, 200);
+    assert.equal(wfRes0.body.workflow.steps.length, 6);
+    assert.ok(wfRes0.body.presets.some((p: any) => p.id === 'preset_solo_developer'));
+
+    // Validation: cannot save zero active engineers
+    const emptySave = await owner.client.put(`/api/w/${owner.wid}/engineer/workflow`, {
+      name: 'Invalid',
+      steps: [{ id: 's1', name: 'Dev', role: 'Developer', enabled: false }],
+    });
+    assert.equal(emptySave.status, 400);
+
+    // 2. Minimal Solo Developer workflow (Manager, Analyst, Architect, Tester, Reviewer all removed!)
+    const soloSave = await owner.client.put(`/api/w/${owner.wid}/engineer/workflow`, {
+      name: 'Rapid Solo Dev Workflow',
+      steps: [
+        {
+          id: 'solo_dev',
+          name: 'Lead Web Developer',
+          role: 'Developer',
+          enabled: true,
+          specialty: 'Fast self-contained web apps',
+          instructions: 'Write everything cleanly in index.html',
+        },
+      ],
+    });
+    assert.equal(soloSave.status, 200, JSON.stringify(soloSave.body));
+    assert.equal(soloSave.body.workflow.steps.length, 1);
+
+    h.llm.reset();
+    h.llm.fallback = async (req) => {
+      if (/Lead Web Developer/.test(req.system)) {
+        return JSON.stringify({
+          thinking: 'Direct build without Architect.',
+          summary: 'Compact landing page',
+          stack: 'HTML5',
+          howToRun: 'Open index.html',
+          files: [{ path: 'index.html', purpose: 'Main page', kind: 'source', content: '<!doctype html><html><body><h1>Solo</h1></body></html>' }],
+        });
+      }
+      throw new Error(`Unexpected role called outside solo workflow: ${req.system.slice(0, 120)}`);
+    };
+
+    const soloId = await start('Build a compact portfolio landing page');
+    const soloDone = await waitStatus(soloId, 'done', 20_000);
+    assert.equal(soloDone.session.stage, 'done');
+    assert.equal(soloDone.files.length, 1);
+    assert.equal(h.llm.calls.length, 1, 'only the single configured Developer ran');
+    assert.equal(calls(/Your role: MANAGER|Your role: ANALYST|Your role: ARCHITECT|Your role: TESTER|Your role: REVIEWER/).length, 0);
+
+    // 3. Expanded Enterprise multi-specialist workflow (2 Developers + Security Reviewer, with custom instructions)
+    const squadSave = await owner.client.put(`/api/w/${owner.wid}/engineer/workflow`, {
+      name: 'Frontend + Backend + Security Squad',
+      steps: [
+        { id: 'wf_arch', name: 'Architect', role: 'Architect', enabled: true },
+        { id: 'wf_fe', name: 'Frontend Developer', role: 'Developer', enabled: true, specialty: 'HTML and CSS UI', instructions: 'FRONTEND_SPECIALIST_RULE' },
+        { id: 'wf_be', name: 'Backend Developer', role: 'Developer', enabled: true, specialty: 'JS logic and APIs', instructions: 'BACKEND_SPECIALIST_RULE' },
+        { id: 'wf_sec', name: 'Security Reviewer', role: 'Reviewer', enabled: true, specialty: 'XSS & input audit', instructions: 'SECURITY_AUDIT_RULE' },
+        { id: 'wf_paused_tester', name: 'Skipped Tester', role: 'Tester', enabled: false },
+      ],
+    });
+    assert.equal(squadSave.status, 200, JSON.stringify(squadSave.body));
+
+    resetTeam();
+    team.architect = [{
+      thinking: 'Split across FE and BE.',
+      summary: 'Storefront app',
+      stack: 'HTML5, CSS3, JS',
+      steps: ['UI', 'Logic'],
+      files: [
+        { path: 'index.html', purpose: 'UI layout', kind: 'source' },
+        { path: 'styles/main.css', purpose: 'Responsive UI styling', kind: 'source' },
+        { path: 'scripts/api.js', purpose: 'API & validation logic', kind: 'source' },
+      ],
+      howToRun: 'Open index.html',
+      risks: [],
+    }];
+
+    const squadId = await start('Build a storefront website');
+    await waitStatus(squadId, 'done', 25_000);
+    assert.equal(calls(/Your role: MANAGER|Your role: ANALYST|Your role: TESTER/).length, 0, 'omitted/disabled roles are skipped');
+    const devCalls = calls(/Your role: DEVELOPER/).map((c) => c.system);
+    assert.ok(devCalls.some((s) => /FRONTEND_SPECIALIST_RULE/.test(s)), 'Frontend Developer instructions applied');
+    assert.ok(devCalls.some((s) => /BACKEND_SPECIALIST_RULE/.test(s)), 'Backend Developer instructions applied');
+    assert.ok(calls(/Your role: REVIEWER/).some((c) => /SECURITY_AUDIT_RULE/.test(c.system)), 'Security Reviewer instructions applied');
+
+    const evs = await allEvents(squadId);
+    assert.ok(evs.some((e) => e.kind === 'file' && e.data?.stepName === 'Frontend Developer'));
+    assert.ok(evs.some((e) => e.kind === 'file' && e.data?.stepName === 'Backend Developer'));
+
+    // 4. Reset back to default 6-stage workflow
+    const resetRes = await owner.client.del(`/api/w/${owner.wid}/engineer/workflow`);
+    assert.equal(resetRes.status, 200);
+    assert.equal(resetRes.body.workflow.steps.length, 6);
+  });
+});

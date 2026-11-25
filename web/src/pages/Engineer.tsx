@@ -3,18 +3,19 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CircleHelp, Code2, Eye, History, ListChecks, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus } from 'lucide-react';
+import { CircleHelp, Code2, Eye, History, ListChecks, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus, Workflow } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
-import { isLive, statusLabel, type EngProfile, type EngProfileTemplate, type EngSession } from '../lib/engineer';
+import { isLive, statusLabel, WORKFLOW_ROLE_DETAILS, type EngProfile, type EngProfileTemplate, type EngSession, type EngWorkflow, type EngWorkflowStep } from '../lib/engineer';
 import { Button, ErrorState, Field, IconButton, Input, Loading, Notice, Textarea } from '../ui/kit';
 import { Sheet, useConfirm } from '../ui/overlay';
 import { useToast } from '../ui/toast';
 import { Composer } from './assistant/Chat';
 import { EditorsPanel } from './engineer/Editors';
 import { Thread } from './engineer/Thread';
+import { WorkflowEditor } from './engineer/WorkflowEditor';
 import { StaffBadge } from '../ui/badge';
 import { AiModelPicker } from '../ui/AiModelPicker';
 import { GuidedTour, type GuidedTourStep, useGuidedTour } from '../ui/GuidedTour';
@@ -122,6 +123,9 @@ function Start({
   onDeleteEngineer,
   liveSessions,
   onOpenSession,
+  workflowSteps,
+  workflowName,
+  onOpenWorkflow,
 }: {
   onSend: (t: string) => void;
   busy: boolean;
@@ -135,6 +139,9 @@ function Start({
   onDeleteEngineer: (p: EngProfile) => void;
   liveSessions: EngSession[];
   onOpenSession: (id: string) => void;
+  workflowSteps: EngWorkflowStep[];
+  workflowName: string;
+  onOpenWorkflow: () => void;
 }) {
   const { to } = useWs();
   const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? templates.find((t) => t.id === selectedProfileId);
@@ -271,6 +278,31 @@ function Start({
             placeholder={activeProfile ? `Chat with ${activeProfile.name} or ask to build…` : 'Say hi to the Manager, or describe a website/app to build…'}
           />
         </div>
+
+        {workflowSteps.length > 0 && (
+          <div className="mt-5 rounded-xl border border-line bg-panel p-4" data-testid="eng-start-workflow">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">{workflowName}</h3>
+                <p className="text-xs text-muted">Active AI Engineers executing each build ({workflowSteps.length} step{workflowSteps.length === 1 ? '' : 's'}).</p>
+              </div>
+              <Button size="sm" variant="secondary" icon={<Workflow size={14} />} onClick={onOpenWorkflow}>
+                Edit workflow
+              </Button>
+            </div>
+            <ol className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+              {workflowSteps.map((st, idx) => (
+                <li key={st.id} className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-1 font-medium text-ink">
+                    <span className="size-2 rounded-full" style={{ background: WORKFLOW_ROLE_DETAILS[st.role].color }} aria-hidden />
+                    {st.name}
+                  </span>
+                  {idx < workflowSteps.length - 1 && <span className="text-faint" aria-hidden>→</span>}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -300,7 +332,8 @@ export default function Engineer() {
   const [profColor, setProfColor] = useState('#0E8A6B');
   const [profAiProvider, setProfAiProvider] = useState('');
   const [profAiModel, setProfAiModel] = useState('');
-  const tour = useGuidedTour(`agenthive:guided-tour:engineer:v1:${user?.id ?? wid}`, can('member') && !sid);
+  const workflowOpen = search.get('view') === 'workflow';
+  const tour = useGuidedTour(`agenthive:guided-tour:engineer:v1:${user?.id ?? wid}`, can('member') && !sid && !workflowOpen);
   const [draftAi, setDraftAi] = useState<{ provider: string; model: string }>({
     provider: ws.aiProvider ?? '',
     model: ws.aiModel ?? '',
@@ -308,6 +341,8 @@ export default function Engineer() {
   useEffect(() => {
     setDraftAi({ provider: ws.aiProvider ?? '', model: ws.aiModel ?? '' });
   }, [ws.aiProvider, ws.aiModel]);
+  const workflowQ = useWQuery<{ workflow: EngWorkflow }>('/engineer/workflow', { enabled: can('member') });
+  const activeWorkflowSteps = (workflowQ.data?.workflow?.steps ?? []).filter((s) => s.enabled);
   const profilesQ = useWQuery<{ templates: EngProfileTemplate[]; profiles: EngProfile[] }>('/engineer/profiles', { enabled: can('member') });
   const sessionsQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
     enabled: can('member'),
@@ -397,6 +432,12 @@ export default function Engineer() {
     }
   };
 
+  const setWorkflowView = (on: boolean) => {
+    const next = new URLSearchParams(search);
+    if (on) next.set('view', 'workflow');
+    else next.delete('view');
+    setSearch(next, { replace: true });
+  };
   const editorsOpen = search.get('editors') === '1';
   const setEditors = (on: boolean) => {
     const next = new URLSearchParams(search);
@@ -487,6 +528,15 @@ export default function Engineer() {
             />
           </div>
           <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={workflowOpen ? 'primary' : 'secondary'}
+              icon={<Workflow size={15} />}
+              onClick={() => setWorkflowView(!workflowOpen)}
+              data-testid="eng-workflow-btn"
+            >
+              Workflow{activeWorkflowSteps.length ? ` (${activeWorkflowSteps.length})` : ''}
+            </Button>
             <Button size="sm" icon={<UserPlus size={15} />} onClick={openAddEngineer}>
               Add Engineer
             </Button>
@@ -501,7 +551,13 @@ export default function Engineer() {
             </IconButton>
           </div>
         </header>
-        {sid ? (
+        {workflowOpen ? (
+          <WorkflowEditor
+            profiles={profilesQ.data?.profiles ?? []}
+            templates={profilesQ.data?.templates ?? []}
+            onClose={() => setWorkflowView(false)}
+          />
+        ) : sid ? (
           <Thread key={sid} sid={sid} />
         ) : (
           <Start
@@ -521,6 +577,9 @@ export default function Engineer() {
             onDeleteEngineer={(p) => void removeEngineerProfile(p)}
             liveSessions={(sessionsQ.data?.sessions ?? []).filter((s) => isLive(s.status))}
             onOpenSession={pick}
+            workflowSteps={activeWorkflowSteps}
+            workflowName={workflowQ.data?.workflow?.name ?? 'AI Engineering Workflow'}
+            onOpenWorkflow={() => setWorkflowView(true)}
           />
         )}
       </section>

@@ -90,6 +90,12 @@ await step('first person signs up and creates a workspace', async () => {
     await acceptCookies.click();
   }
   await page.getByRole('heading', { name: /(Good (morning|afternoon|evening)|Working late), Asha/ }).waitFor();
+  const skipOnboarding = page.getByRole('button', { name: 'Skip tour' }).first();
+  await skipOnboarding.waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
+  if (await skipOnboarding.isVisible().catch(() => false)) {
+    await skipOnboarding.click();
+    await skipOnboarding.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+  }
   await snap('20-home-new');
 });
 
@@ -449,7 +455,13 @@ await step('the command palette finds the Assistant, and Automations offers it n
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Build with the Assistant' }).click();
   await page.waitForURL(/assistant$/);
-  await page.getByText('What do you want to automate?').first().waitFor();
+  const skipAssistantTour = page.getByRole('button', { name: 'Skip tour' }).first();
+  await skipAssistantTour.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+  if (await skipAssistantTour.isVisible().catch(() => false)) {
+    await skipAssistantTour.click();
+    await skipAssistantTour.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
+  }
+  await page.getByText(/Describe a workflow|What do you want to automate\?/).first().waitFor();
   await snap('65-assistant-start');
 });
 
@@ -1485,6 +1497,83 @@ const resetEngineerTeam = () => {
 };
 let engineerChat = '';
 
+await step('AI Engineer: Workflow customizes only AI Engineers (add, edit, delete) and drives builds', async () => {
+  await page.goto(`${base}/engineer`);
+  // Dismiss first-visit tour if open
+  const skipTour = page.getByRole('button', { name: /Skip tour|Done/i }).first();
+  await skipTour.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+  if (await skipTour.isVisible().catch(() => false)) {
+    await skipTour.click();
+    await skipTour.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
+  }
+
+  await page.getByTestId('eng-workflow-btn').click();
+  await page.getByTestId('eng-workflow-editor').waitFor();
+
+  // Verify ONLY AI Engineers exist inside the workflow palette (zero Instagram/WhatsApp/Telegram/Calendar automation nodes)
+  const paletteText = await page.getByTestId('eng-wf-palette').innerText();
+  assert.match(paletteText, /CORE AI ENGINEERING ROLES/i);
+  assert.doesNotMatch(paletteText, /Instagram|WhatsApp|Telegram DM|Google Calendar|Shopify|Send Email/i);
+
+  // Switch to Solo Developer preset -> then add a Security Reviewer -> rename step -> Save
+  await page.getByTestId('eng-wf-preset-preset_solo_developer').click();
+  assert.equal(await page.getByTestId('eng-wf-step').count(), 1);
+  await page.getByTestId('eng-wf-add-role-reviewer').click();
+  assert.equal(await page.getByTestId('eng-wf-step').count(), 2);
+
+  // Edit Reviewer title & delete/verify add/delete works cleanly
+  await page.getByLabel('Engineer step title').fill('Security Reviewer');
+  await page.getByTestId('eng-wf-add-role-tester').click();
+  assert.equal(await page.getByTestId('eng-wf-step').count(), 3);
+  await page.getByTestId('eng-wf-step').last().getByTestId('eng-wf-delete').click();
+  assert.equal(await page.getByTestId('eng-wf-step').count(), 2);
+
+  await page.getByTestId('eng-wf-save').click();
+  await page.getByText('AI Engineer workflow saved').first().waitFor();
+  await page.getByTestId('eng-wf-back').click();
+
+  // Confirm start screen reflects customized 2-step workflow (Developer -> Security Reviewer)
+  const wfSummary = page.getByTestId('eng-start-workflow');
+  await wfSummary.getByText('Developer', { exact: true }).waitFor();
+  await wfSummary.getByText('Security Reviewer', { exact: true }).waitFor();
+  assert.equal(await wfSummary.getByText('Analyst', { exact: true }).count(), 0);
+
+  // Execute a build using this customized 2-step workflow (no Manager, no Analyst, no Architect, no Tester)
+  h.llm.reset();
+  h.llm.fallback = async (req) => {
+    await new Promise((r) => setTimeout(r, 120));
+    if (/Your role: DEVELOPER/.test(req.system)) {
+      return JSON.stringify({
+        thinking: 'Direct build.',
+        summary: 'Minimal site',
+        stack: 'HTML5',
+        howToRun: 'Open index.html',
+        files: [{ path: 'index.html', purpose: 'Home', kind: 'source', content: '<!doctype html><html><body>Hi</body></html>' }],
+      });
+    }
+    if (/Your role: REVIEWER/.test(req.system)) {
+      return JSON.stringify({ thinking: 'Clean.', verdict: 'pass', summary: 'Passed.', issues: [] });
+    }
+    throw new Error(`Unexpected role invoked: ${req.system.slice(0, 80)}`);
+  };
+  try {
+    await page.getByLabel('Describe what you want built').fill('Build a minimal welcome page');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await page.waitForURL(/\/engineer\/eng_/);
+    await page.locator('[data-testid=eng-status][data-status=done]').waitFor({ timeout: 25_000 });
+    assert.equal(h.llm.calls.filter((c) => /Your role: (MANAGER|ANALYST|ARCHITECT|TESTER)/.test(c.system)).length, 0);
+  } finally {
+    h.llm.reset();
+  }
+
+  // Reset workflow back to default so subsequent Engineer E2E steps run standard 6-role pipeline
+  await page.getByTestId('eng-workflow-btn').click();
+  await page.getByTestId('eng-wf-reset').click();
+  await page.getByText('Reset to default 6-stage AI Engineering workflow.').first().waitFor();
+  assert.equal(await page.getByTestId('eng-wf-step').count(), 6);
+  await page.getByTestId('eng-wf-back').click();
+});
+
 await step('AI Engineer: Manager replies directly to "hi", animations match running stages, and navigating to other pages keeps builds alive', async () => {
   resetEngineerTeam();
   team.manager = [{ thinking: 'Casual greeting only.', message: 'Hi! I am your Engineering Manager. Say what website or tool you want us to build whenever you are ready.', startBuild: false }];
@@ -1733,6 +1822,11 @@ for (const theme of ['light', 'dark'] as const) {
         await p.goto(`${base}${r}`);
         await p.waitForLoadState('networkidle');
         await p.waitForTimeout(250);
+        const skipPhoneTour = p.getByRole('button', { name: 'Skip tour' }).first();
+        if (await skipPhoneTour.isVisible().catch(() => false)) {
+          await skipPhoneTour.click();
+          await p.waitForTimeout(150);
+        }
         const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         if (over > 1) wide.push(`${r || '/'} (+${over}px)`);
         await p.screenshot({ path: `${process.cwd()}/e2e/shots/m-${theme}-${(r || 'home').replace(/\W+/g, '-').replace(/^-/, '')}.png` });

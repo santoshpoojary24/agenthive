@@ -8,6 +8,8 @@ interface EventsReply {
   lastId: number;
   status: EngStatus;
   stage: EngStage;
+  activeStepIndex?: number | null;
+  activeStepName?: string | null;
   questions: EngQuestion[];
 }
 const PAGE = 200; // the server sends at most this many events at once
@@ -25,11 +27,11 @@ export function useThread(sid: string) {
   const [error, setError] = useState<unknown>(null);
   const [tick, setTick] = useState(0);
   const after = useRef(0);
-  const known = useRef<{ status?: EngStatus; stage?: EngStage }>({});
+  const known = useRef<{ status?: EngStatus; stage?: EngStage; activeStepIndex?: number | null }>({});
 
   const refresh = useCallback(async () => {
     const r = await api.get<{ session: EngSession; files: EngFileMeta[] }>(`/engineer/sessions/${sid}`);
-    known.current = { status: r.session.status, stage: r.session.stage };
+    known.current = { status: r.session.status, stage: r.session.stage, activeStepIndex: r.session.activeStepIndex ?? null };
     setSession(r.session);
     setFiles(r.files);
     return r.session;
@@ -88,7 +90,10 @@ export function useThread(sid: string) {
           after.current = r.lastId;
           got = r.events.length > 0;
           if (got) setEvents((cur) => mergeEvents(cur, r.events));
-          const changed = r.status !== known.current.status || r.stage !== known.current.stage;
+          const changed =
+            r.status !== known.current.status ||
+            r.stage !== known.current.stage ||
+            (r.activeStepIndex ?? null) !== (known.current.activeStepIndex ?? null);
           if (changed || (got && r.events.some((e) => e.kind === 'file' || e.kind === 'done' || e.kind === 'error'))) await refresh();
           if (dead) return;
           if (r.events.length >= PAGE) continue; // there is more waiting; fetch it straight away
