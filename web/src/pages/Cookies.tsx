@@ -138,7 +138,7 @@ export default function CookiesPage() {
           <Button variant="secondary" loading={save.isPending} onClick={() => void submit('accept_all')}>
             Accept all
           </Button>
-          <Button variant="ghost" loading={save.isPending} onClick={() => void submit('reject_non_essential')}>
+          <Button variant="secondary" loading={save.isPending} onClick={() => void submit('reject_non_essential')}>
             Reject non-essential
           </Button>
         </div>

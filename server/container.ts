@@ -7,6 +7,7 @@ import { AgentService } from './services/agents.ts';
 import { AssistantService } from './services/assistant/service.ts';
 import { AuditService } from './services/audit.ts';
 import { AuthService } from './services/auth.ts';
+import { AccountDeletionService } from './services/account-deletion.ts';
 import { ComplianceService } from './services/compliance.ts';
 import { SecurityService } from './services/security.ts';
 import { ApprovalService } from './services/approvals.ts';
@@ -69,6 +70,7 @@ export interface Services {
   assistant: AssistantService;
   webhooks: WebhookService;
   auth: AuthService;
+  accountDeletion: AccountDeletionService;
   compliance: ComplianceService;
   security: SecurityService;
   workspaces: WorkspaceService;
@@ -169,7 +171,8 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   const auth = new AuthService(db, config, audit);
   const compliance = new ComplianceService(db, config, audit);
   const security = new SecurityService(db, config, box, audit, auth);
-  const workspaces = new WorkspaceService(db, box, audit, agents, llm, usage, notifications, connections);
+  const workspaces = new WorkspaceService(db, box, audit, agents, llm, usage, notifications, connections, media);
+  const accountDeletion = new AccountDeletionService(db, config, box, audit, security, workspaces, fetcher, log.child({ c: 'account_deletion' }));
   const agency = new AgencyService(db, workspaces, inbox, approvals, usage, packs, wsSettings);
   const devAccess = new DevAccess(db, box, config, audit, workspaces);
   const engineer = new EngineerService(db, log.child({ c: 'engineer' }), llm, queue, audit, opts.engineerLimits);
@@ -210,6 +213,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
     assistant,
     webhooks,
     auth,
+    accountDeletion,
     compliance,
     security,
     workspaces,

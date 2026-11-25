@@ -13,21 +13,13 @@ import { useToast } from '../ui/toast';
 import { iconFor } from '../pages/automations/shared';
 import { AssistantBubble, Composer, isWorking, type ConversationData, type Status } from '../pages/assistant/Chat';
 
+import { store } from '../lib/storage';
+
 const keyFor = (wid: string) => `agenthive.assistant.chat.${wid}`;
-const readId = (wid: string): string | null => {
-  try {
-    return localStorage.getItem(keyFor(wid));
-  } catch {
-    return null;
-  }
-};
+const readId = (wid: string): string | null => store.get(keyFor(wid));
 const writeId = (wid: string, id: string | null) => {
-  try {
-    if (id) localStorage.setItem(keyFor(wid), id);
-    else localStorage.removeItem(keyFor(wid));
-  } catch {
-    /* storage can be blocked; the chat still works for this visit */
-  }
+  if (id) store.set(keyFor(wid), id);
+  else store.del(keyFor(wid));
 };
 
 /**

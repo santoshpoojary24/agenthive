@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 import { api, errorText } from '../lib/api';
@@ -238,7 +238,12 @@ export default function PublicBooking() {
               <Button type="submit" variant="primary" loading={busy} disabled={!name.trim() || (!phone.trim() && !email.trim())} className="w-full justify-center">
                 Book this time
               </Button>
-              <p className="text-xs text-faint">We use your details only to look after this appointment.</p>
+              <p className="text-xs text-faint">
+                We collect your contact details solely on behalf of this business to schedule and remind you about this appointment.{' '}
+                <Link to="/privacy" className="text-brand hover:underline">Privacy Policy</Link>
+                {' · '}
+                <Link to="/terms" className="text-brand hover:underline">Terms</Link>
+              </p>
             </div>
           )}
           {!slot && error && <Notice tone="danger">{error}</Notice>}

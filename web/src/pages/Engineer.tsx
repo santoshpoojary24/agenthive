@@ -113,9 +113,6 @@ function Start({
   onSend,
   busy,
   aiReady,
-  profiles,
-  templates,
-  selectedProfileId,
   liveSessions,
   onOpenSession,
   workflowSteps,
@@ -125,9 +122,6 @@ function Start({
   onSend: (t: string) => void;
   busy: boolean;
   aiReady: boolean;
-  profiles: EngProfile[];
-  templates: EngProfileTemplate[];
-  selectedProfileId: string;
   liveSessions: EngSession[];
   onOpenSession: (id: string) => void;
   workflowSteps: EngWorkflowStep[];
@@ -135,7 +129,6 @@ function Start({
   onOpenWorkflow: () => void;
 }) {
   const { to } = useWs();
-  const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? templates.find((t) => t.id === selectedProfileId);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:px-6">
       <div className="mx-auto max-w-3xl">
@@ -186,7 +179,7 @@ function Start({
             disabled={!aiReady}
             label="Describe what you want built"
             onSend={onSend}
-            placeholder={activeProfile ? `Chat with ${activeProfile.name} or ask to build…` : 'Say hi to the Manager, or describe a website/app to build…'}
+            placeholder="Say hi to the Manager, or describe a website/app to build…"
           />
         </div>
 
@@ -227,13 +220,10 @@ export default function Engineer() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const confirm = useConfirm();
   const [search, setSearch] = useSearchParams();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [selectedProfileId, setSelectedProfileId] = useState('');
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
-  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profName, setProfName] = useState('');
   const [profSpecialty, setProfSpecialty] = useState('');
@@ -265,7 +255,6 @@ export default function Engineer() {
   const activeModel = activeSession ? (activeSession.aiModel ?? '') : draftAi.model;
 
   const openAddEngineer = () => {
-    setEditingProfileId(null);
     setProfName('');
     setProfSpecialty('');
     setProfDescription('');
@@ -274,19 +263,6 @@ export default function Engineer() {
     setProfColor('#0E8A6B');
     setProfAiProvider('');
     setProfAiModel('');
-    setProfileSheetOpen(true);
-  };
-
-  const openEditEngineer = (p: EngProfile) => {
-    setEditingProfileId(p.id);
-    setProfName(p.name);
-    setProfSpecialty(p.specialty);
-    setProfDescription(p.description);
-    setProfStack(p.stack);
-    setProfInstructions(p.instructions);
-    setProfColor(p.avatarColor);
-    setProfAiProvider(p.aiProvider ?? '');
-    setProfAiModel(p.aiModel ?? '');
     setProfileSheetOpen(true);
   };
 
@@ -314,32 +290,14 @@ export default function Engineer() {
         aiProvider: profAiProvider || null,
         aiModel: profAiProvider ? profAiModel.trim() || null : null,
       };
-      if (editingProfileId) {
-        await api.patch(`/engineer/profiles/${editingProfileId}`, payload);
-        toast.show('Engineer updated.', 'ok');
-      } else {
-        const res = await api.post<{ profile: EngProfile }>('/engineer/profiles', payload);
-        setSelectedProfileId(res.profile.id);
-        toast.show(`${res.profile.name} added to your engineers.`, 'ok');
-      }
+      const res = await api.post<{ profile: EngProfile }>('/engineer/profiles', payload);
+      toast.show(`${res.profile.name} added to your engineers.`, 'ok');
       await qc.invalidateQueries({ queryKey: ['w', wid, '/engineer/profiles'] });
       setProfileSheetOpen(false);
     } catch (err) {
       toast.show(errorText(err), 'error');
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const removeEngineerProfile = async (p: EngProfile) => {
-    if (!(await confirm({ title: `Remove ${p.name}?`, body: 'Existing chats built with this engineer will remain intact.', confirm: 'Remove', danger: true }))) return;
-    try {
-      await api.del(`/engineer/profiles/${p.id}`);
-      if (selectedProfileId === p.id) setSelectedProfileId('');
-      await qc.invalidateQueries({ queryKey: ['w', wid, '/engineer/profiles'] });
-      toast.show('Engineer removed.', 'ok');
-    } catch (err) {
-      toast.show(errorText(err), 'error');
     }
   };
 
@@ -388,7 +346,6 @@ export default function Engineer() {
         source: 'web',
         aiProvider: draftAi.provider || null,
         aiModel: draftAi.provider ? draftAi.model.trim() || null : null,
-        profileId: selectedProfileId || null,
       });
       await qc.invalidateQueries({ queryKey: ['w'], predicate: (x) => String(x.queryKey[2]).startsWith('/engineer') });
       nav(to(`engineer/${out.session.id}`));
@@ -475,9 +432,6 @@ export default function Engineer() {
             onSend={(t) => void create(t)}
             busy={creating}
             aiReady={aiReady}
-            profiles={profilesQ.data?.profiles ?? []}
-            templates={profilesQ.data?.templates ?? []}
-            selectedProfileId={selectedProfileId}
             liveSessions={(sessionsQ.data?.sessions ?? []).filter((s) => isLive(s.status))}
             onOpenSession={pick}
             workflowSteps={activeWorkflowSteps}
@@ -494,9 +448,9 @@ export default function Engineer() {
       <Sheet open={editorsOpen} onClose={() => setEditors(false)} title="Editors" width="max-w-lg">
         <EditorsPanel />
       </Sheet>
-      <Sheet open={profileSheetOpen} onClose={() => setProfileSheetOpen(false)} title={editingProfileId ? 'Edit AI Engineer' : 'Add AI Engineer for your work'} width="max-w-xl">
+      <Sheet open={profileSheetOpen} onClose={() => setProfileSheetOpen(false)} title="Add AI Engineer for your work" width="max-w-xl">
         <form onSubmit={(e) => void saveEngineerProfile(e)} className="space-y-4">
-          {!editingProfileId && (profilesQ.data?.templates?.length ?? 0) > 0 && (
+          {(profilesQ.data?.templates?.length ?? 0) > 0 && (
             <div>
               <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted">
                 <Sparkles size={13} className="text-brand" /> Start from a work template (optional)
@@ -569,7 +523,7 @@ export default function Engineer() {
               Cancel
             </Button>
             <Button type="submit" variant="primary" loading={savingProfile} disabled={!profName.trim() || !profSpecialty.trim()}>
-              {editingProfileId ? 'Save changes' : 'Create Engineer'}
+              Create Engineer
             </Button>
           </div>
         </form>

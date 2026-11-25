@@ -1,27 +1,38 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { Download, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
 import { useSession } from '../../lib/session';
 import { usePrefs } from '../../lib/prefs';
-import { api } from '../../lib/api';
+import { api, errorText } from '../../lib/api';
+import { applyConsentToBrowser, downloadJsonFile } from '../../lib/consent';
 import { useAction } from '../../lib/query';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, Field, Input, Segmented } from '../../ui/kit';
+import { Button, Field, Input, Notice, Segmented } from '../../ui/kit';
+import { Modal } from '../../ui/overlay';
+import { useToast } from '../../ui/toast';
 import { Card } from './shared';
 import { PhoneAlertsCard } from './PhoneAlertsCard';
 import { ActivityCard, DevicesCard, TwoFactorCard } from './SecurityCards';
 
 export function AccountTab() {
-  const { user, refresh, logout } = useSession();
+  const { user, refresh, logout, setMe } = useSession();
   const prefs = usePrefs();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const toast = useToast();
   const [name, setName] = useState(user?.name ?? '');
   useEffect(() => {
     void setName(user?.name ?? '');
   }, [user?.name]);
   const [cur, setCur] = useState('');
   const [next, setNext] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [delPassword, setDelPassword] = useState('');
+  const [delCode, setDelCode] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [delError, setDelError] = useState<string | null>(null);
 
   const saveName = useAction(() => api.patch('/auth/profile', { name: name.trim() }), { success: 'Profile saved.', onSuccess: () => void refresh() });
   const changePw = useAction(() => api.post('/auth/password', { currentPassword: user?.hasPassword ? cur : undefined, newPassword: next }), {
@@ -34,6 +45,46 @@ export function AccountTab() {
     },
   });
   if (!user) return null;
+
+  const downloadMyData = async () => {
+    setExporting(true);
+    try {
+      const payload = await api.get<Record<string, unknown>>('/consent/my-data');
+      downloadJsonFile(`agenthive-personal-data-${new Date().toISOString().slice(0, 10)}.json`, payload);
+      toast.show('Personal data & consent ledger exported.');
+    } catch (e) {
+      toast.show(errorText(e), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const confirmDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeleting(true);
+    setDelError(null);
+    try {
+      const receipt = await api.post<Record<string, unknown>>('/auth/account/delete', {
+        confirmEmail: confirmEmail.trim(),
+        password: user.hasPassword ? delPassword : '',
+        code: user.twoFactor ? delCode.trim() : '',
+      });
+      if (receipt.receiptId) {
+        downloadJsonFile(`agenthive-deletion-receipt-${String(receipt.receiptId)}.json`, receipt);
+      }
+      applyConsentToBrowser({ essential: true, preferences: false, analytics: false, ai_processing: false, communications: false });
+      setDeleteOpen(false);
+      await qc.cancelQueries();
+      nav('/login?deleted=1', { replace: true });
+      setMe({ user: null, workspaces: [] });
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' });
+      toast.show('Your account and personal data have been permanently deleted.');
+    } catch (err) {
+      setDelError(errorText(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -128,18 +179,120 @@ export function AccountTab() {
 
       <ActivityCard />
 
-      <Card title="Privacy, Cookies & DPDP Consent (India)" hint="Manage cookie & AI processing consent, view timestamped consent receipts, export your personal data (Sec 11), or contact the Grievance Officer.">
-        <div className="flex flex-wrap gap-2.5">
-          <Link to="/consent">
-            <Button variant="secondary" icon={<ShieldCheck size={15} />}>
-              Consent & DPDP Rights Center
+      <Card
+        title="Privacy, Cookies, Data Export & Deletion"
+        hint="Download a full archive of your personal data, manage consent choices, view timestamped receipts, or permanently delete your account."
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2.5">
+            <Button variant="secondary" icon={<Download size={15} />} loading={exporting} onClick={() => void downloadMyData()} data-testid="account-download-data">
+              Download my data
             </Button>
-          </Link>
-          <Link to="/cookies">
-            <Button variant="ghost">Cookies Policy & Inventory</Button>
-          </Link>
+            <Link to="/consent">
+              <Button variant="secondary" icon={<ShieldCheck size={15} />}>
+                Consent &amp; Privacy Rights Center
+              </Button>
+            </Link>
+            <Link to="/cookies">
+              <Button variant="ghost">Cookies &amp; Storage Choices</Button>
+            </Link>
+            <Link to="/privacy">
+              <Button variant="ghost">Privacy Policy</Button>
+            </Link>
+          </div>
+          <p className="text-xs leading-relaxed text-muted">
+            Export includes your profile, memberships, active sessions, consent history, DPDP/GDPR requests, grievances, Assistant chats, AI Engineer sessions &amp; files, agent chat history, phone links, editor tokens, notifications, and security activity.
+          </p>
         </div>
       </Card>
+
+      <Card
+        title="Delete my account"
+        hint="Permanently removes your account and personal records from AgentHive."
+      >
+        <div className="space-y-3">
+          <p className="text-xs leading-relaxed text-muted">
+            Deleting your account removes your user profile, sessions, two-step secrets, consent ledger, Assistant &amp; AI Engineer chats, personal agent chat history, phone links, and any workspaces where you are the only member (including disconnecting connected apps/OAuth tokens and purging workspace files). Confirmation emails are sent automatically when an outbound email key is configured, and a downloadable Deletion Receipt JSON is saved immediately.
+          </p>
+          <Button
+            variant="danger"
+            icon={<Trash2 size={15} />}
+            data-testid="account-delete-open"
+            onClick={() => {
+              setConfirmEmail('');
+              setDelPassword('');
+              setDelCode('');
+              setDelError(null);
+              setDeleteOpen(true);
+            }}
+          >
+            Delete my account
+          </Button>
+        </div>
+      </Card>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => !deleting && setDeleteOpen(false)}
+        title="Confirm permanent account deletion"
+        description="This action cannot be undone. Every personal table row and sole-owner workspace will be erased."
+      >
+        <form onSubmit={(e) => void confirmDeleteAccount(e)} className="space-y-4">
+          {delError && <Notice tone="danger">{delError}</Notice>}
+          <Notice tone="signal" title="Shared workspaces check">
+            If you are the sole owner of a shared workspace with other team members, transfer ownership or remove members first. Solo workspaces owned only by you will be deleted automatically along with external app connections.
+          </Notice>
+          <Field label="Type your email to confirm" hint={user.email}>
+            <Input
+              required
+              autoFocus
+              type="email"
+              value={confirmEmail}
+              onChange={(e) => setConfirmEmail(e.target.value)}
+              placeholder={user.email}
+            />
+          </Field>
+          {user.hasPassword ? (
+            <Field label="Current password">
+              <Input
+                required
+                type="password"
+                autoComplete="current-password"
+                value={delPassword}
+                onChange={(e) => setDelPassword(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <Notice tone="info">
+              Google-linked account: requires a fresh sign-in from the last 15 minutes for safety.
+            </Notice>
+          )}
+          {user.twoFactor && (
+            <Field label="Two-step authenticator or recovery code">
+              <Input
+                required
+                value={delCode}
+                onChange={(e) => setDelCode(e.target.value)}
+                placeholder="123456"
+              />
+            </Field>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              loading={deleting}
+              disabled={confirmEmail.trim().toLowerCase() !== user.email.toLowerCase() || (user.hasPassword && !delPassword)}
+              data-testid="account-delete-confirm"
+            >
+              Permanently delete my account
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <div>
         <Button

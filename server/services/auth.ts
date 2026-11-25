@@ -109,7 +109,7 @@ export class AuthService {
     if (!u || !u.password_hash || !ok) {
       const locked = this.guard.fail(acct, PER_ACCOUNT);
       this.guard.fail(net, PER_ADDRESS);
-      this.audit.log({ actor: { type: 'system' }, action: 'user.login_failed', target: u ? { type: 'user', id: u.id } : undefined, detail: { email: email.slice(0, 100) }, ip: ip || undefined });
+      this.audit.log({ actor: { type: 'system' }, action: 'user.login_failed', target: u ? { type: 'user', id: u.id } : undefined, detail: { emailHash: sha256Hex(email.trim().toLowerCase()).slice(0, 16) }, ip: ip || undefined });
       if (locked && u) this.audit.log({ actor: { type: 'system' }, action: 'security.locked', target: { type: 'user', id: u.id }, detail: { minutes: Math.ceil(locked / 60) }, ip: ip || undefined });
       if (locked) throw tooMany(`Too many failed sign-in attempts. Try again in about ${minutesWord(locked)}.`);
       throw unauthorized('That email and password do not match.');

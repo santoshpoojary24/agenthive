@@ -38,6 +38,7 @@ const GrievanceBody = z.object({
     'inaccurate_data',
     'unauthorized_processing',
     'erasure_delay',
+    'content_takedown',
     'other',
   ]),
   description: z.string().trim().min(10).max(4000),
@@ -74,6 +75,7 @@ export function consentRoutes(svc: Services, mw: ReturnType<typeof createAuthMid
   const r = Router();
   const visitorCookie = visitorCookieName(svc.config);
   const consentLimiter = new RateLimiter(10 * 60_000, 60);
+  const rightsLimiter = new RateLimiter(60 * 60_000, 20);
 
   const ensureVisitorId = (req: any, res: any): string => {
     const existing = parseCookies(req.headers.cookie)[visitorCookie];
@@ -162,6 +164,9 @@ export function consentRoutes(svc: Services, mw: ReturnType<typeof createAuthMid
     '/requests',
     mw.requireUser,
     h(async (req, res) => {
+      if (!rightsLimiter.take(req.user!.id)) {
+        throw tooMany('Too many rights requests submitted recently. Please wait before submitting another.');
+      }
       const b = parse(RightsBody, req.body);
       const request = svc.compliance.createRightsRequest(req.user!.id, b, req.ip);
       res.status(201).json({ request });

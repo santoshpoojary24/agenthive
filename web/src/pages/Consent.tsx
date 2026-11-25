@@ -56,7 +56,7 @@ export default function ConsentPage() {
   const [reqDetails, setReqDetails] = useState('');
   const [gName, setGName] = useState(user?.name ?? '');
   const [gEmail, setGEmail] = useState(user?.email ?? '');
-  const [gCat, setGCat] = useState<'consent_withdrawal' | 'data_breach' | 'inaccurate_data' | 'unauthorized_processing' | 'erasure_delay' | 'other'>('consent_withdrawal');
+  const [gCat, setGCat] = useState<'consent_withdrawal' | 'data_breach' | 'inaccurate_data' | 'unauthorized_processing' | 'erasure_delay' | 'content_takedown' | 'other'>('consent_withdrawal');
   const [gDesc, setGDesc] = useState('');
   const [lastTicket, setLastTicket] = useState<GrievanceTicket | null>(null);
 
@@ -428,6 +428,7 @@ export default function ConsentPage() {
                 <option value="consent_withdrawal">Consent withdrawal issue</option>
                 <option value="erasure_delay">Data erasure / correction delay</option>
                 <option value="unauthorized_processing">Unauthorized data processing</option>
+                <option value="content_takedown">Content report / copyright takedown (IT Rules 2021 / DMCA)</option>
                 <option value="data_breach">Security or breach concern</option>
                 <option value="inaccurate_data">Inaccurate personal data</option>
                 <option value="other">Other DPDP / IT Act grievance</option>
@@ -498,37 +499,99 @@ export function PrivacyPage() {
 
   return (
     <LegalFrame
-      badge="India DPDP Act, 2023 & IT Rules, 2011"
-      title="Privacy Notice (India)"
-      subtitle={`Notice Version ${info.noticeVersion} · Policy SHA-256 ${info.policyHash.slice(0, 16)}…`}
+      badge="India DPDP Act 2023 · EU/UK GDPR · US Privacy & COPPA"
+      title="Privacy Policy"
+      subtitle={`Notice Version ${info.noticeVersion} · Policy SHA-256 ${info.policyHash.slice(0, 16)}… · Plain-language summary of what we collect, why, who sees it, and your rights`}
     >
-      <section className="space-y-4 rounded-xl border border-line bg-panel p-6 text-sm leading-relaxed text-muted">
-        <h2 className="font-display text-lg font-semibold text-ink">1. Data Fiduciary Identity & Scope</h2>
-        <p>
-          {info.entity.entityName} ({info.entity.entityAddress}) acts as the Data Fiduciary for account, workspace configuration, security logs, and consent records processed on AgentHive. For business customer data you connect into your workspace, you act as the Data Fiduciary and AgentHive acts as a Data Processor on your instructions.
-        </p>
+      <section className="space-y-5 rounded-xl border border-line bg-panel p-6 text-sm leading-relaxed text-muted">
+        <div className="rounded-lg border border-line bg-panel2 p-3.5 text-xs">
+          <strong className="text-ink">Pre-Launch Operator &amp; Legal Review Note:</strong> Replace any{' '}
+          <code className="font-mono">[FILL IN / ASK A LAWYER]</code> fields in <code className="font-mono">.env</code>{' '}
+          (<code className="font-mono">LEGAL_ENTITY_NAME</code>, <code className="font-mono">LEGAL_ENTITY_ADDRESS</code>,{' '}
+          <code className="font-mono">GRIEVANCE_OFFICER_EMAIL</code>) and verify jurisdiction-specific terms with qualified counsel.
+        </div>
 
-        <h2 className="font-display text-lg font-semibold text-ink">2. Categories of Personal Data & Purposes (DPDP Sec 5)</h2>
-        <ul className="list-disc space-y-1.5 pl-5">
-          {info.purposes.map((p) => (
-            <li key={p.key}>
-              <strong className="text-ink">{p.titleEn}:</strong> {p.descriptionEn} <em>({p.legalBasis}; Retention: {p.retention})</em>
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">1. Who We Are &amp; Scope</h2>
+          <p>
+            <strong className="text-ink">{info.entity.entityName}</strong> ({info.entity.entityAddress}) operates AgentHive. For account credentials, session security logs, and consent receipts, we act as the Data Fiduciary / Controller. For end-customer messages, CRM contacts, voice transcripts, or booking details imported into a tenant workspace, the workspace business acts as the Controller and AgentHive acts strictly on their instructions as a Data Processor.
+          </p>
+        </div>
 
-        <h2 className="font-display text-lg font-semibold text-ink">3. Reasonable Security Practices (IT Rules 2011 & DPDP Sec 8(5))</h2>
-        <p>{info.india.securityPractices}</p>
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">2. What Personal Data We Collect</h2>
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li><strong className="text-ink">Account &amp; Authentication:</strong> Name, email address, scrypt password hash, optional Google sign-in ID and avatar URL, encrypted two-factor secret, hashed recovery codes, and active device metadata.</li>
+            <li><strong className="text-ink">Workspace &amp; AI Interactions:</strong> Workspace settings, knowledge base documents, AI employee prompts, Assistant chats, AI Engineer coding prompts &amp; proposed files, and optional encrypted provider API keys.</li>
+            <li><strong className="text-ink">Customer &amp; Channel Data (Workspace-Configured):</strong> Connected CRM profiles, inbox messages, voice call transcripts/summaries, and public appointment bookings (name, phone, email, appointment notes).</li>
+            <li><strong className="text-ink">Security &amp; Consent Records:</strong> Strictly necessary session cookies (<code className="font-mono">ah_session</code> / <code className="font-mono">__Host-ah_session</code>), consent receipts (<code className="font-mono">ah_visitor</code>), salted rate-limit hashes, and append-only audit events.</li>
+            <li><strong className="text-ink">No Payment Card Storage or Ad Pixels:</strong> AgentHive does not collect or store card numbers or CVVs, does not load third-party ad pixels or session replay tools, and self-hosts all typography fonts without calling Google Fonts.</li>
+          </ul>
+        </div>
 
-        <h2 className="font-display text-lg font-semibold text-ink">4. Cross-Border Transfers & AI Providers (DPDP Sec 16)</h2>
-        <p>{info.india.crossBorderNote}</p>
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">3. Why We Use Data &amp; Consent Categories</h2>
+          <ul className="list-disc space-y-1.5 pl-5">
+            {info.purposes.map((p) => (
+              <li key={p.key}>
+                <strong className="text-ink">{p.titleEn}:</strong> {p.descriptionEn} <em>({p.legalBasis}; Retention: {p.retention})</em>
+              </li>
+            ))}
+          </ul>
+        </div>
 
-        <h2 className="font-display text-lg font-semibold text-ink">5. Data Principal Rights & Grievance Officer</h2>
-        <p>
-          Under Sections 11–14 of the DPDP Act, 2023, you may access, export, correct, erase, nominate, or withdraw consent via the{' '}
-          <Link to="/consent" className="font-medium text-brand hover:underline">Consent & DPDP Rights Center</Link>, or contact{' '}
-          <strong className="text-ink">{info.entity.grievanceOfficerName}</strong> at <code className="font-mono">{info.entity.grievanceOfficerEmail}</code>.
-        </p>
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">4. Who We Share Data With</h2>
+          <p>We never sell personal data for money or share it for cross-context behavioural advertising. Data leaves this server only when necessary to run configured services:</p>
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li><strong className="text-ink">Infrastructure &amp; Database (if hosted):</strong> Host runtime and optional Supabase PostgreSQL (RLS enabled on all tables) &amp; private media storage bucket (<code className="font-mono">[FILL IN: Verify DPA with host/Supabase]</code>).</li>
+            <li><strong className="text-ink">AI Model Providers (when enabled by workspace):</strong> {info.india.crossBorderNote} Review each configured provider&apos;s API zero-retention/training terms with your administrator.</li>
+            <li><strong className="text-ink">User-Connected Channels &amp; Apps:</strong> Only integrations explicitly connected by your workspace (Google, Meta Instagram/WhatsApp, Telegram, Slack, GitHub, Notion, Twilio, Razorpay, Bluesky, Discord, Shopify).</li>
+            <li><strong className="text-ink">Transactional Account Deletion Emails (if enabled):</strong> Sent via configured mailer (`RESEND_API_KEY`) solely to confirm permanent deletion.</li>
+          </ul>
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">5. Retention Rules</h2>
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li><strong className="text-ink">Accounts &amp; Workspaces:</strong> Kept until you delete your account or workspace.</li>
+            <li><strong className="text-ink">Temporary Security &amp; Media Data:</strong> OAuth states &amp; 2FA challenges expire in 5–10 minutes; sessions expire in 30–90 days; temporary generated media expires in 7 days; webhook logs prune in 14 days.</li>
+            <li><strong className="text-ink">Notifications, Runs &amp; Device Codes:</strong> Device pairing history prunes at 30 days; notifications and completed automation runs prune automatically at 90 days.</li>
+            <li><strong className="text-ink">Anonymous Consent &amp; Closed Tickets:</strong> Anonymous unlinked consent records and resolved rights/grievance tickets prune after 365 days; immutable security audit logs omit PII on account deletion.</li>
+          </ul>
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">6. Your Privacy Rights &amp; How to Use Them</h2>
+          <p>
+            Whether you are in <strong className="text-ink">India (DPDP Act 2023)</strong>, the <strong className="text-ink">EU/UK (GDPR / UK GDPR)</strong>, or the <strong className="text-ink">United States (CCPA/CPRA &amp; state privacy laws)</strong>, you may:
+          </p>
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li><strong className="text-ink">Download or Permanently Delete Your Data:</strong> Visit <strong className="text-ink">Settings → Account</strong> inside your workspace or request erasure in the{' '}
+              <Link to="/consent" className="font-medium text-brand hover:underline">Consent &amp; Privacy Rights Center</Link>.</li>
+            <li><strong className="text-ink">Manage or Withdraw Consent / US Opt-Out:</strong> Adjust granular preferences or reject non-essential storage anytime in{' '}
+              <Link to="/cookies" className="font-medium text-brand hover:underline">Cookies &amp; Opt-Out Choices</Link>. Browser <strong className="text-ink">Global Privacy Control (GPC)</strong> signals are honored automatically.</li>
+            <li><strong className="text-ink">Correction, Nomination &amp; Escalation:</strong> File rights requests or grievances via{' '}
+              <Link to="/consent" className="font-medium text-brand hover:underline">the Rights &amp; Grievance Portal</Link>; escalate unresolved matters to the Data Protection Board of India, your EU/UK supervisory authority / ICO, or US State Attorney General.</li>
+          </ul>
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">7. Children&apos;s Privacy (Age 18+ / COPPA)</h2>
+          <p>
+            AgentHive is strictly for adults aged <strong className="text-ink">{info.india.childAgeThreshold}+</strong> (compliant with India DPDP Act Sec 9 verified parental consent rules and US COPPA&apos;s under-13 prohibition). We do not knowingly collect children&apos;s data or run behavioural profiling or targeted ads on minors.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold text-ink">8. Security &amp; Contact</h2>
+          <p>{info.india.securityPractices}</p>
+          <p>
+            Privacy &amp; Grievance Contact: <strong className="text-ink">{info.entity.grievanceOfficerName}</strong> ·{' '}
+            <code className="font-mono">{info.entity.grievanceOfficerEmail}</code> · {info.entity.entityAddress}{' '}
+            <span className="text-xs text-faint">([FILL IN registered physical street address &amp; DPO contact with legal review])</span>
+          </p>
+        </div>
       </section>
     </LegalFrame>
   );
@@ -542,35 +605,37 @@ export function TermsPage() {
 
   return (
     <LegalFrame
-      badge="Information Technology Act, 2000 & Indian Contract Act, 1872"
-      title="Terms of Service (India)"
-      subtitle="Terms governing access to AgentHive workspaces, AI employees, automations, and connected apps in India."
+      badge="IT Act 2000 · DPDP Act · Consumer & AI Terms"
+      title="Terms of Service"
+      subtitle="Terms governing access to AgentHive workspaces, AI employees, AI Engineer, automations, and connected apps."
     >
       <section className="space-y-4 rounded-xl border border-line bg-panel p-6 text-sm leading-relaxed text-muted">
-        <h2 className="font-display text-lg font-semibold text-ink">1. Acceptance & Capacity to Contract</h2>
+        <h2 className="font-display text-lg font-semibold text-ink">1. Eligibility &amp; Capacity to Contract</h2>
         <p>
-          By creating an account or accessing {info.entity.entityName}, you confirm that you are at least 18 years old and legally competent to enter into a binding agreement under the Indian Contract Act, 1872 and Section 9 of the DPDP Act, 2023.
+          By creating an account or accessing {info.entity.entityName}, you confirm that you are at least 18 years old and legally competent to enter into a binding agreement under applicable law (including the Indian Contract Act, 1872 and India DPDP Act, 2023 Sec 9).
         </p>
 
-        <h2 className="font-display text-lg font-semibold text-ink">2. Acceptable Use & IT Rules, 2021 Due Diligence</h2>
+        <h2 className="font-display text-lg font-semibold text-ink">2. Acceptable Use &amp; Content Moderation / Takedown</h2>
         <p>
-          In accordance with Rule 3(1)(b) of the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, you must not use AI employees, automations, or voice/messaging connectors to transmit unlawful, fraudulent, defamatory, infringing, deceptive, impersonating, or malware-containing content, or send unsolicited spam.
+          In accordance with Rule 3(1)(b) of India&apos;s IT (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021 and applicable copyright/DMCA laws, you must not use workspaces, AI employees, automations, or messaging connectors to transmit unlawful, fraudulent, defamatory, infringing, deceptive, impersonating, or malware-containing content, or send unsolicited spam. To report objectionable content or submit a copyright takedown notice, use the{' '}
+          <Link to="/consent" className="font-medium text-brand hover:underline">Content Report / Copyright Takedown category in our Grievance Portal</Link> or email{' '}
+          <code className="font-mono">{info.entity.grievanceOfficerEmail}</code>.
         </p>
 
-        <h2 className="font-display text-lg font-semibold text-ink">3. Customer Consents & Connected Apps</h2>
+        <h2 className="font-display text-lg font-semibold text-ink">3. Customer Consents &amp; Connected Apps</h2>
         <p>
-          When connecting WhatsApp, Instagram, Gmail, Telegram, or voice calling lines, you are responsible as Data Fiduciary for obtaining valid prior consent from your end-customers before automating replies or outbound calls.
+          When connecting WhatsApp, Instagram, Gmail, Telegram, or voice calling lines, you act as the Data Controller / Fiduciary for your end-customers and must maintain valid prior consent and opt-out/unsubscribe mechanisms required under India DPDP, GDPR, TCPA, and CAN-SPAM.
         </p>
 
-        <h2 className="font-display text-lg font-semibold text-ink">4. AI Outputs & Spending Controls</h2>
+        <h2 className="font-display text-lg font-semibold text-ink">4. AI-Generated Outputs &amp; No Stored Payment Cards</h2>
         <p>
-          AI models can make mistakes. Use AgentHive&apos;s approval gates, budgets, and fallback controls to review sensitive actions before execution.
+          Responses from AI employees, workflows, and AI Engineer are AI-generated/assisted and clearly identified in the interface. AI models can make mistakes; use AgentHive&apos;s approval gates, budgets, and code review before acting or publishing. AgentHive itself collects no subscription card details (optional Razorpay merchant connectors run directly on Razorpay&apos;s infrastructure).
         </p>
 
-        <h2 className="font-display text-lg font-semibold text-ink">5. Governing Law & Jurisdiction</h2>
+        <h2 className="font-display text-lg font-semibold text-ink">5. Governing Law &amp; Grievance Officer</h2>
         <p>
-          These Terms are governed by the laws of India ({info.india.governingLaw}). Grievances may be submitted via{' '}
-          <Link to="/consent" className="font-medium text-brand hover:underline">the DPDP Grievance Portal</Link> or sent to{' '}
+          Primary framework: {info.india.governingLaw} (without limiting mandatory consumer or data-protection protections applicable in your EU/UK or US jurisdiction). Submit grievances via{' '}
+          <Link to="/consent" className="font-medium text-brand hover:underline">the Privacy &amp; Grievance Portal</Link> or contact{' '}
           <code className="font-mono">{info.entity.grievanceOfficerEmail}</code>.
         </p>
       </section>

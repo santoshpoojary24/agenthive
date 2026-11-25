@@ -47,9 +47,9 @@ export function AuthFrame({ title, subtitle, children, footer }: { title: string
           <div className="mt-7">{children}</div>
           {footer && <div className="mt-6 text-sm text-muted">{footer}</div>}
           <div className="mt-6 flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-4 text-xs text-faint">
-            <Link to="/cookies" className="hover:text-ink hover:underline">Cookies Policy</Link>
-            <Link to="/consent" className="hover:text-ink hover:underline">Consent & DPDP Rights</Link>
-            <Link to="/privacy" className="hover:text-ink hover:underline">Privacy Notice</Link>
+            <Link to="/cookies" className="hover:text-ink hover:underline">Cookie Choices &amp; Opt-Out</Link>
+            <Link to="/consent" className="hover:text-ink hover:underline">Privacy &amp; Data Rights</Link>
+            <Link to="/privacy" className="hover:text-ink hover:underline">Privacy Policy</Link>
             <Link to="/terms" className="hover:text-ink hover:underline">Terms</Link>
           </div>
         </div>
@@ -205,6 +205,11 @@ export function Login() {
 
   return (
     <AuthFrame title="Welcome back" subtitle="Sign in to see what your team has been up to." footer={cfg.data?.signupOpen !== false ? <>New here? <Link className="font-medium text-brand hover:underline" to={`/signup${sp.toString() ? `?${sp}` : ''}`}>Create an account</Link></> : undefined}>
+      {sp.get('deleted') === '1' && !error && (
+        <Notice tone="ok" className="mb-5">
+          Your account and personal data have been permanently deleted.
+        </Notice>
+      )}
       {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
       {cfg.data?.googleLogin && (
         <>
@@ -236,6 +241,8 @@ export function Signup() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const [prefAnalyticsOptIn, setPrefAnalyticsOptIn] = useState(false);
+  const [commsOptIn, setCommsOptIn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const invite = sp.get('invite') ?? undefined;
@@ -258,7 +265,22 @@ export function Signup() {
     setBusy(true);
     setError(null);
     try {
-      after(await api.post('/auth/signup', { name, email, password, invite, consentAccepted, consentLanguage: 'en' }));
+      after(
+        await api.post('/auth/signup', {
+          name,
+          email,
+          password,
+          invite,
+          consentAccepted,
+          consentLanguage: 'en',
+          consentPurposes: {
+            preferences: prefAnalyticsOptIn,
+            analytics: prefAnalyticsOptIn,
+            ai_processing: false,
+            communications: commsOptIn,
+          },
+        }),
+      );
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -294,22 +316,42 @@ export function Signup() {
         <Field label="Password" hint="At least 10 characters. A few random words work well.">
           <Input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
-        <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel2 p-3 text-xs leading-relaxed text-muted">
-          <input
-            type="checkbox"
-            required
-            checked={consentAccepted}
-            onChange={(e) => setConsentAccepted(e.target.checked)}
-            className="mt-0.5 size-4 shrink-0 rounded border-line2 accent-brand"
-          />
-          <span>
-            I confirm I am 18+ years old and give free, informed consent under India&apos;s DPDP Act, 2023 as described in the{' '}
-            <Link to="/consent" className="font-medium text-brand hover:underline">Consent Notice</Link>,{' '}
-            <Link to="/privacy" className="font-medium text-brand hover:underline">Privacy Notice</Link>,{' '}
-            <Link to="/cookies" className="font-medium text-brand hover:underline">Cookies Policy</Link>, and{' '}
-            <Link to="/terms" className="font-medium text-brand hover:underline">Terms</Link>.
-          </span>
-        </label>
+        <div className="space-y-2">
+          <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel2 p-3 text-xs leading-relaxed text-muted">
+            <input
+              type="checkbox"
+              required
+              checked={consentAccepted}
+              onChange={(e) => setConsentAccepted(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 rounded border-line2 accent-brand"
+            />
+            <span>
+              I confirm I am 18+ years old and agree to the{' '}
+              <Link to="/privacy" className="font-medium text-brand hover:underline">Privacy Policy</Link>,{' '}
+              <Link to="/cookies" className="font-medium text-brand hover:underline">Cookies Policy</Link>, and{' '}
+              <Link to="/terms" className="font-medium text-brand hover:underline">Terms</Link>{' '}
+              (<Link to="/consent" className="font-medium text-brand hover:underline">DPDP &amp; GDPR Notice</Link>).
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-lg border border-line/70 px-3 py-2 text-xs leading-relaxed text-muted">
+            <input
+              type="checkbox"
+              checked={prefAnalyticsOptIn}
+              onChange={(e) => setPrefAnalyticsOptIn(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 rounded border-line2 accent-brand"
+            />
+            <span>Optional: remember UI theme, currency &amp; diagnostics settings (manage anytime).</span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-lg border border-line/70 px-3 py-2 text-xs leading-relaxed text-muted">
+            <input
+              type="checkbox"
+              checked={commsOptIn}
+              onChange={(e) => setCommsOptIn(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 rounded border-line2 accent-brand"
+            />
+            <span>Optional: receive product updates &amp; service notifications.</span>
+          </label>
+        </div>
         <Button type="submit" variant="primary" className="w-full" loading={busy}>
           {first ? 'Create admin account' : 'Create account'}
         </Button>

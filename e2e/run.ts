@@ -84,17 +84,19 @@ await step('first person signs up and creates a workspace', async () => {
   await page.getByRole('button', { name: /create/i }).last().click();
   await page.waitForURL(/\/w\/[^/]+$/);
   base = new URL(page.url()).pathname;
-  // Dismiss DPDP cookie banner if shown so it doesn't cover footer buttons during tests
-  const acceptCookies = page.getByRole('button', { name: 'Accept all' });
-  if (await acceptCookies.isVisible().catch(() => false)) {
-    await acceptCookies.click();
-  }
   await page.getByRole('heading', { name: /(Good (morning|afternoon|evening)|Working late), Asha/ }).waitFor();
   const skipOnboarding = page.getByRole('button', { name: 'Skip tour' }).first();
   await skipOnboarding.waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
   if (await skipOnboarding.isVisible().catch(() => false)) {
     await skipOnboarding.click();
     await skipOnboarding.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+  }
+  // Dismiss cookie banner once onboarding backdrop is gone so preferences persist for currency/theme tests
+  const acceptCookies = page.getByRole('button', { name: 'Accept all' });
+  await acceptCookies.waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
+  if (await acceptCookies.isVisible().catch(() => false)) {
+    await acceptCookies.click();
+    await acceptCookies.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
   }
   await snap('20-home-new');
 });
@@ -1611,22 +1613,26 @@ await step('AI Engineer: Manager replies directly to "hi", animations match runn
   await page.locator('[data-testid=eng-stage-animation][data-stage=done]').waitFor({ timeout: 15_000 });
 });
 
-await step('AI Engineer: custom Engineers can be added, selected, and builds run cleanly with live file/preview controls', async () => {
+await step('AI Engineer: custom Engineers can be added to Workflows and builds run cleanly without profile-picker card', async () => {
   resetEngineerTeam();
   await page.goto(`${base}/engineer`);
   await page.getByRole('heading', { name: 'What do you want built?' }).waitFor();
-  await page.getByTestId('eng-profile-picker').waitFor();
+  assert.equal(await page.getByTestId('eng-profile-picker').count(), 0, '"Engineers for your work" picker card must remain removed');
 
-  // Add custom Engineer button & drawer works
+  // Add custom Engineer button & drawer works, and appears inside AI Engineers Workflow
   await page.getByRole('button', { name: 'Add Engineer' }).first().click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('Engineer name').fill('Storefront Builder');
   await dlg.getByLabel('Work specialty').fill('Responsive business websites');
   await dlg.getByRole('button', { name: 'Create Engineer' }).click();
-  await page.getByText('Storefront Builder').first().waitFor();
+  await page.getByText('Storefront Builder added to your engineers.').first().waitFor();
+  await page.getByTestId('eng-workflow-btn').click();
+  await page.getByTestId('eng-workflow-editor').waitFor();
+  await page.getByRole('button', { name: /Storefront Builder/ }).first().waitFor();
+  await page.getByTestId('eng-wf-back').click();
+  await page.getByRole('heading', { name: 'What do you want built?' }).waitFor();
 
-  // Select the custom Engineer and verify a website build + live preview controls
-  await page.getByRole('button', { name: /Storefront Builder/ }).first().click();
+  // Verify a website build + live preview controls
   team.architect = {
     thinking: 'Build a clean static bakery site.',
     summary: 'Bakery landing page',
@@ -1895,6 +1901,93 @@ for (const theme of ['light', 'dark'] as const) {
     }
   });
 }
+
+await step('privacy & consent gating: rejecting non-essential cookies blocks local preference storage and privacy pages use zero external fonts', async () => {
+  const privCtx = await env.browser.newContext({ baseURL: h.baseUrl, viewport: { width: 1280, height: 800 } });
+  const gp = await privCtx.newPage();
+  const thirdPartyFontUrls: string[] = [];
+  gp.on('request', (req) => {
+    if (/fonts\.(googleapis|gstatic)\.com/i.test(req.url())) thirdPartyFontUrls.push(req.url());
+  });
+  try {
+    await gp.goto('/signup');
+    await gp.getByLabel('Your name').fill('Privacy Tester');
+    await gp.getByLabel('Email').fill('e2e-privacy@acme.test');
+    await gp.getByLabel('Password').fill('purple-mango-candle-88');
+    await gp.getByLabel(/18\+ years old/i).check();
+    await gp.getByRole('button', { name: 'Create account' }).click();
+    await gp.waitForURL(/welcome/);
+    await gp.getByLabel('Business name').fill('Temp Delete Co');
+    await gp.getByLabel(/What do you sell/).fill('Temporary workspace for account deletion test.');
+    await gp.getByRole('button', { name: /create/i }).last().click();
+    await gp.waitForURL(/\/w\/[^/]+$/);
+    const tmpBase = new URL(gp.url()).pathname;
+
+    // Close onboarding tour if shown
+    const skip = gp.getByRole('button', { name: 'Skip tour' }).first();
+    await skip.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+    if (await skip.isVisible().catch(() => false)) {
+      await skip.click();
+      await skip.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+    }
+
+    // Banner shows both Reject non-essential and Accept all equally
+    await gp.getByTestId('consent-banner').waitFor();
+    await gp.getByTestId('consent-accept').waitFor();
+    await gp.getByTestId('consent-reject').click();
+    await gp.getByTestId('consent-banner').waitFor({ state: 'hidden' });
+
+    // Even toggling Dark theme & switching currency does NOT persist optional keys to localStorage while rejected
+    await gp.goto(`${tmpBase}/settings/account`);
+    await gp.getByRole('radio', { name: 'Dark' }).click().catch(async () => gp.getByText('Dark', { exact: true }).click());
+    await gp.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    const storedAfterReject = await gp.evaluate(() => Object.keys(localStorage).filter((k) => /^(ah\.|agenthive\.|agenthive:)/.test(k)));
+    assert.deepEqual(storedAfterReject, [], 'rejected consent must not store non-essential ah.* keys in localStorage');
+
+    // Privacy Policy & Cookies Policy load cleanly with zero Google Fonts requests
+    await gp.goto('/privacy');
+    await gp.getByRole('heading', { name: 'Privacy Policy' }).waitFor();
+    await gp.getByRole('heading', { name: /Retention Rules/ }).waitFor();
+    await gp.goto('/cookies');
+    await gp.getByRole('heading', { name: 'Cookies & Local Storage Policy' }).waitFor();
+    assert.deepEqual(thirdPartyFontUrls, [], 'fonts must be strictly self-hosted');
+
+    // BONUS 5: Download my data & Delete my account from Settings -> Account
+    await gp.goto(`${tmpBase}/settings/account`);
+    const [exportDl] = await Promise.all([
+      gp.waitForEvent('download'),
+      gp.getByTestId('account-download-data').click(),
+    ]);
+    assert.match(exportDl.suggestedFilename(), /^agenthive-personal-data-.*\.json$/);
+
+    await gp.getByTestId('account-delete-open').click();
+    const dlg = gp.getByRole('dialog');
+    await dlg.getByLabel('Type your email to confirm').fill('e2e-privacy@acme.test');
+    await dlg.getByLabel('Current password').fill('purple-mango-candle-88');
+    const [delDl] = await Promise.all([
+      gp.waitForEvent('download'),
+      dlg.getByTestId('account-delete-confirm').click(),
+    ]);
+    assert.match(delDl.suggestedFilename(), /^agenthive-deletion-receipt-.*\.json$/);
+    await gp.waitForURL(/\/login\?deleted=1/);
+    await gp.getByText('Your account and personal data have been permanently deleted.').waitFor();
+
+    // Deleted user credentials no longer sign in
+    const retryStatus = await gp.evaluate(async () => {
+      const r = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'e2e-privacy@acme.test', password: 'purple-mango-candle-88' }),
+      });
+      return r.status;
+    });
+    assert.equal(retryStatus, 401);
+  } catch (err) {
+    throw new Error(`at url=${gp.url()}: ${(err as Error).message}`);
+  } finally {
+    await privCtx.close();
+  }
+});
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);
 console.log('browser problems:', env.problems);

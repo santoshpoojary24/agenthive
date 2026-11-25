@@ -95,15 +95,27 @@ export class Scheduler {
     }
   }
 
+  runHousekeeping(): void {
+    this.housekeeping();
+  }
+
   private housekeeping(): void {
     this.d.queue.prune(7);
     this.d.auth.pruneSessions();
     this.d.webhooks.prune(14);
+    const d30 = new Date(Date.now() - 30 * 864e5).toISOString();
+    const d90 = new Date(Date.now() - 90 * 864e5).toISOString();
+    const d365 = new Date(Date.now() - 365 * 864e5).toISOString();
     this.d.db.run('DELETE FROM oauth_states WHERE expires_at < ?', nowIso());
-    this.d.db.run('DELETE FROM invites WHERE expires_at < ? AND accepted_at IS NULL', new Date(Date.now() - 30 * 864e5).toISOString());
-    this.d.db.run('DELETE FROM notifications WHERE created_at < ?', new Date(Date.now() - 90 * 864e5).toISOString());
+    this.d.db.run('DELETE FROM invites WHERE expires_at < ? AND accepted_at IS NULL', d30);
+    this.d.db.run('DELETE FROM notifications WHERE created_at < ?', d90);
+    // Prune closed/expired device pairing requests, resolved followups, anonymous consents, and aged resolved tickets.
+    this.d.db.run(`DELETE FROM device_codes WHERE status != 'pending' AND created_at < ?`, d30);
+    this.d.db.run('DELETE FROM consent_records WHERE user_id IS NULL AND created_at < ?', d365);
+    this.d.db.run('DELETE FROM dpdp_requests WHERE resolved_at IS NOT NULL AND resolved_at < ?', d365);
+    this.d.db.run('DELETE FROM grievance_tickets WHERE resolved_at IS NOT NULL AND resolved_at < ?', d365);
     // keep run history bounded (but never touch runs that are still in flight)
-    this.d.db.run(`DELETE FROM automation_runs WHERE finished_at IS NOT NULL AND finished_at < ?`, new Date(Date.now() - 90 * 864e5).toISOString());
+    this.d.db.run(`DELETE FROM automation_runs WHERE finished_at IS NOT NULL AND finished_at < ?`, d90);
   }
 
   /* --------------------------------- polling --------------------------------- */

@@ -16,6 +16,14 @@ const Signup = z.object({
   invite: z.string().max(200).optional(),
   consentAccepted: z.boolean().optional(),
   consentLanguage: z.enum(['en', 'hi']).optional(),
+  consentPurposes: z
+    .object({
+      preferences: z.boolean().optional(),
+      analytics: z.boolean().optional(),
+      ai_processing: z.boolean().optional(),
+      communications: z.boolean().optional(),
+    })
+    .optional(),
 });
 const Login = z.object({ email: Email, password: z.string().min(1).max(200) });
 
@@ -71,7 +79,15 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
           visitorId,
           userId: user.id,
           action: 'grant',
-          purposes: { essential: true, preferences: true, analytics: true, ai_processing: true, communications: true },
+          purposes: b.consentPurposes
+            ? {
+                essential: true,
+                preferences: Boolean(b.consentPurposes.preferences),
+                analytics: Boolean(b.consentPurposes.analytics),
+                ai_processing: Boolean(b.consentPurposes.ai_processing),
+                communications: Boolean(b.consentPurposes.communications),
+              }
+            : { essential: true, preferences: true, analytics: true, ai_processing: true, communications: true },
           source: 'signup',
           language: b.consentLanguage ?? 'en',
           ip: req.ip,
@@ -197,6 +213,35 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
       res.json(await svc.security.regenerateRecoveryCodes(req.user!.id, b.password, b.code, req.ip));
     }),
   );
+
+  /* --------------------------- permanent account deletion --------------------------- */
+  const handleDeleteAccount = h(async (req, res) => {
+    limitSensitive(req.user!.id);
+    const b = parse(
+      z.object({
+        confirmEmail: Email,
+        password: z.string().max(200).optional(),
+        code: z.string().max(40).optional(),
+      }),
+      req.body ?? {},
+    );
+    const visitorId = parseCookies(req.headers.cookie)[visitorCookieName()];
+    const receipt = await svc.accountDeletion.deleteAccount({
+      userId: req.user!.id,
+      sessionId: req.user!.sessionId,
+      confirmEmail: b.confirmEmail,
+      password: b.password,
+      code: b.code,
+      visitorId,
+      ip: req.ip,
+    });
+    setCookie(res, svc.config, cookie, '', { maxAgeSec: 0 });
+    setCookie(res, svc.config, visitorCookieName(), '', { maxAgeSec: 0 });
+    setCookie(res, svc.config, twoFactorCookie, '', { maxAgeSec: 0, path: '/api/auth' });
+    res.json(receipt);
+  });
+  r.delete('/account', mw.requireUser, handleDeleteAccount);
+  r.post('/account/delete', mw.requireUser, handleDeleteAccount);
 
   /* ------------------------------ invites ------------------------------ */
   r.get('/invites/:token', h(async (req, res) => res.json(svc.workspaces.previewInvite(String(req.params.token)))));

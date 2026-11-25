@@ -108,6 +108,8 @@ const EnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   NOTION_CLIENT_ID: z.string().optional(),
   NOTION_CLIENT_SECRET: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
 });
 
 /** Upstream API base URLs. Overridable so tests (and proxies) can redirect traffic. */
@@ -137,6 +139,8 @@ export const DEFAULT_ENDPOINTS = {
   youtubeApi: 'https://www.googleapis.com',
   blueskyApi: 'https://bsky.social',
   discordApi: 'https://discord.com',
+  resendApi: 'https://api.resend.com',
+  googleRevoke: 'https://oauth2.googleapis.com/revoke',
 } as const;
 export type Endpoints = Record<keyof typeof DEFAULT_ENDPOINTS, string>;
 
@@ -203,6 +207,10 @@ export type Config = {
     grievanceOfficerName: string;
     grievanceOfficerEmail: string;
     grievanceResponseDays: number;
+  };
+  email?: {
+    resendApiKey?: string;
+    from?: string;
   };
   platform: Record<string, string | undefined>;
   endpoints: Endpoints;
@@ -316,6 +324,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       grievanceOfficerEmail: e.GRIEVANCE_OFFICER_EMAIL,
       grievanceResponseDays: e.GRIEVANCE_RESPONSE_DAYS,
     },
+    ...(e.RESEND_API_KEY ? { email: { resendApiKey: e.RESEND_API_KEY, from: e.EMAIL_FROM || 'AgentHive Privacy <noreply@agenthive.app>' } } : {}),
     platform: {
       'google.client_id': e.GOOGLE_CLIENT_ID,
       'google.client_secret': e.GOOGLE_CLIENT_SECRET,

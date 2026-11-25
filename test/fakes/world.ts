@@ -112,6 +112,8 @@ export class FakeWorld {
       youtubeApi: b('youtube'),
       blueskyApi: b('bsky'),
       discordApi: b('discord'),
+      resendApi: b('resend'),
+      googleRevoke: `${b('google')}/revoke`,
     };
   }
 

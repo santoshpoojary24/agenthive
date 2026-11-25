@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { badRequest } from '../../lib/errors.ts';
 import { camel } from '../../lib/rows.ts';
 import type { Services } from '../../container.ts';
+import { limitsFor } from '../limits.ts';
 import { actorOf, h, parse, requestBase } from '../middleware.ts';
 import type { createAuthMiddleware } from '../middleware.ts';
 
@@ -180,9 +181,12 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     model: z.string().trim().max(160).nullable().optional(),
   };
 
+  const costly = limitsFor(svc).costly;
+
   r.post(
     '/ai/playground/probe',
     admin,
+    costly,
     h(async (req, res) => {
       const b = parse(z.object(PlaygroundBase), req.body);
       res.json({ result: await svc.llm.playgroundProbe(req.ws!.id, b) });
@@ -192,6 +196,7 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
   r.post(
     '/ai/playground/run',
     admin,
+    costly,
     h(async (req, res) => {
       const b = parse(
         z.object({

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { store } from './storage';
+import { setOptionalStorageAllowed } from './storage';
 
 export interface ConsentPurposes {
   essential: boolean;
@@ -28,6 +28,7 @@ export interface ConsentRecord {
 export interface ConsentStateResponse {
   hasConsented: boolean;
   needsUpdate: boolean;
+  needsCookieBanner?: boolean;
   noticeVersion: string;
   policyHash: string;
   visitorId: string | null;
@@ -67,6 +68,13 @@ export interface LegalInfoResponse {
     securityPractices: string;
     boardEscalation: string;
   };
+  global?: {
+    frameworks: string[];
+    gpcHonored: boolean;
+    noSaleOrAdSharing: boolean;
+    aiDisclosures: string;
+    takedownContact: string;
+  };
   entity: {
     entityName: string;
     entityAddress: string;
@@ -74,6 +82,10 @@ export interface LegalInfoResponse {
     grievanceOfficerEmail: string;
     grievanceResponseDays: number;
   };
+}
+
+export function isGpcEnabled(): boolean {
+  return typeof navigator !== 'undefined' && (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
 }
 
 export function useLegalInfo() {
@@ -87,17 +99,17 @@ export function useLegalInfo() {
 export function useConsentState() {
   return useQuery({
     queryKey: ['consent', 'state'],
-    queryFn: () => api.get<ConsentStateResponse>('/consent'),
+    queryFn: async () => {
+      const data = await api.get<ConsentStateResponse>('/consent');
+      applyConsentToBrowser(data.purposes);
+      return data;
+    },
     staleTime: 30_000,
   });
 }
 
 export function applyConsentToBrowser(purposes: ConsentPurposes) {
-  if (!purposes.preferences) {
-    store.del('ah.theme');
-    store.del('ah.density');
-    store.del('ah.rail');
-  }
+  setOptionalStorageAllowed(Boolean(purposes.preferences));
 }
 
 export function useRecordConsent() {

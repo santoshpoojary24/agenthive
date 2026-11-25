@@ -122,6 +122,19 @@ export class SecurityService {
     return { user: u, how: kind === 'recovery' ? 'recovery_code' : 'two_factor', recoveryCodesLeft: this.recoveryLeft(u.id) };
   }
 
+  /** Verifies a current authenticator or recovery code for sensitive account actions (e.g. account deletion). */
+  verifySecondFactor(userId: string, code: string, ip?: string): void {
+    const u = this.user(userId);
+    if (!u.totp_enabled_at) return;
+    this.assertNotLocked(u.id);
+    if (!this.takeSecondFactor(u, code)) {
+      this.auth.guard.fail(this.guardKey(u.id), PER_ACCOUNT);
+      this.log(u, 'security.2fa_failed', ip);
+      throw new AppError(400, 'wrong_code', 'That code is not right.');
+    }
+    this.auth.guard.clear(this.guardKey(u.id));
+  }
+
   /* ------------------------------ turning it on and off ------------------------------ */
 
   /**

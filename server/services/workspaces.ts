@@ -8,6 +8,7 @@ import type { ConnectionService } from './connections.ts';
 import type { LlmGateway } from './llm/index.ts';
 import type { NotificationService } from './notifications.ts';
 import type { UsageService } from './usage.ts';
+import type { MediaService } from './media.ts';
 import type { AiProviderId } from '../config.ts';
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
@@ -62,6 +63,7 @@ export class WorkspaceService {
     private readonly usage: UsageService,
     private readonly notifications: NotificationService,
     private readonly connections: ConnectionService,
+    private readonly media?: MediaService,
   ) {}
 
   /* ----------------------------------- access ----------------------------------- */
@@ -263,6 +265,13 @@ export class WorkspaceService {
         await this.connections.disconnect(workspaceId, c.id, actor);
       } catch {
         /* best effort: remote cleanup must not block deletion */
+      }
+    }
+    if (this.media) {
+      try {
+        await this.media.purgeWorkspace(workspaceId);
+      } catch {
+        /* best effort: media cleanup must not block deletion */
       }
     }
     this.audit.log({ workspaceId, actor, action: 'workspace.deleted', target: { type: 'workspace', id: workspaceId } });

@@ -31,6 +31,7 @@ describe('browser protections', () => {
       assert.match(csp, /base-uri 'self'/, url);
       assert.match(csp, /form-action 'self'/, url);
       assert.match(csp, /connect-src 'self'/, url);
+      assert.doesNotMatch(csp, /fonts\.googleapis\.com|fonts\.gstatic\.com/, `${url}: fonts are self-hosted`);
       assert.doesNotMatch(csp, /script-src[^;]*unsafe-(?:inline|eval)/, url);
       assert.equal(hd.get('x-content-type-options'), 'nosniff', url);
       assert.equal(hd.get('referrer-policy'), 'no-referrer', url);
@@ -152,6 +153,7 @@ describe('protection against runaway AI spending and floods', () => {
       ['POST', w('/inbox/cnv_none/draft'), {}],
       ['POST', w('/automations/aut_none/run'), { mode: 'test' }],
       ['POST', w('/assistant/conversations/asc_none/messages'), { text: 'hi' }],
+      ['POST', w('/ai/playground/probe'), {}],
     ];
     // Fill the allowance with cheap, failing requests, then check each entry point is stopped.
     for (let i = 0; i < 60; i++) await client.post(w('/agents/agt_nobody/chat'), { text: 'x' });

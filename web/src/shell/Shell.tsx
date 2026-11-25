@@ -489,11 +489,11 @@ export function Shell() {
           </div>
           <footer className="mt-8 border-t border-line px-4 py-3 text-xs text-faint sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>India DPDP Act, 2023 & IT Act Compliant</span>
+              <span>DPDP Act 2023 (India) · GDPR / UK GDPR · US Privacy Choices</span>
               <div className="flex flex-wrap gap-4">
-                <Link to="/cookies" className="hover:text-ink hover:underline">Cookies</Link>
-                <Link to="/consent" className="hover:text-ink hover:underline">Consent & DPDP Rights</Link>
-                <Link to="/privacy" className="hover:text-ink hover:underline">Privacy</Link>
+                <Link to="/cookies" className="hover:text-ink hover:underline">Cookie choices &amp; Opt-out</Link>
+                <Link to="/consent" className="hover:text-ink hover:underline">Privacy &amp; Data Rights</Link>
+                <Link to="/privacy" className="hover:text-ink hover:underline">Privacy Policy</Link>
                 <Link to="/terms" className="hover:text-ink hover:underline">Terms</Link>
               </div>
             </div>

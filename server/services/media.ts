@@ -103,6 +103,28 @@ export class MediaService {
     return rows.length;
   }
 
+  /** Deletes every media file belonging to a workspace (used when deleting a workspace or account). */
+  async purgeWorkspace(workspaceId: string): Promise<number> {
+    const rows = this.db.all<Row>('SELECT * FROM media_files WHERE workspace_id = ?', workspaceId);
+    for (const r of rows) {
+      if (this.db.kind === 'postgres') {
+        try {
+          await this.removeObject(r.file);
+        } catch (e) {
+          this.log.warn('could not delete Supabase media object during workspace cleanup', { id: r.id, error: (e as Error).message });
+        }
+      } else {
+        try {
+          fs.rmSync(path.join(this.dir, path.basename(r.file)), { force: true });
+        } catch (e) {
+          this.log.warn('could not delete media file during workspace cleanup', { id: r.id, error: (e as Error).message });
+        }
+      }
+      this.db.run('DELETE FROM media_files WHERE id = ?', r.id);
+    }
+    return rows.length;
+  }
+
   /** What a connector action sees: only this workspace's files, by `media:<id>`. */
   accessFor(workspaceId: string): MediaAccess {
     return { read: async (ref) => this.get(workspaceId, ref.replace(/^media:/i, '')) };

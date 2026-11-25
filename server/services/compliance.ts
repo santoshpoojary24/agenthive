@@ -234,12 +234,19 @@ export class ComplianceService {
       cookies: COOKIE_INVENTORY,
       india: {
         governingLaw: 'Laws of India — Digital Personal Data Protection Act, 2023 (DPDP Act), Information Technology Act, 2000 & IT Rules, 2011 / 2021',
-        jurisdiction: 'India',
+        jurisdiction: 'India (with GDPR / UK GDPR & US State Privacy parity controls)',
         childAgeThreshold: 18,
-        dataRetentionDefault: 'Active account duration + statutory audit retention; prompt erasure upon valid withdrawal/erasure request unless retention is legally mandated.',
-        crossBorderNote: 'AI inference requests may be processed by your workspace-selected AI providers (e.g., NVIDIA, Google, OpenRouter, Cohere) outside India in accordance with Section 16 of the DPDP Act, 2023 (unless restricted by the Central Government).',
-        securityPractices: 'AES-256-GCM encryption for stored credentials, scrypt password hashing, TLS in transit, Row Level Security (PostgreSQL), and tamper-evident append-only audit logs (ISO/IEC 27001-aligned reasonable security practices under IT Rules, 2011).',
-        boardEscalation: 'If a grievance is not resolved satisfactorily within the statutory period, you may escalate to the Data Protection Board of India under Section 13 & 27 of the DPDP Act, 2023.',
+        dataRetentionDefault: 'Active account duration + statutory audit retention; prompt erasure upon valid withdrawal/erasure request or self-service deletion unless retention is legally mandated.',
+        crossBorderNote: 'AI inference requests may be processed by your workspace-selected AI providers (e.g., Google Gemini, NVIDIA, OpenRouter, Cohere, OpenAI-compatible hosts) outside your country in accordance with Section 16 of the DPDP Act, 2023, GDPR Chapter V safeguards, and US state privacy rules.',
+        securityPractices: 'AES-256-GCM encryption for stored credentials, scrypt password hashing, TLS/HSTS in transit, Row Level Security (PostgreSQL), self-hosted fonts, strict CSP, and tamper-evident append-only audit logs.',
+        boardEscalation: 'If a grievance is not resolved satisfactorily within the statutory period, you may escalate to the Data Protection Board of India (DPDP Sec 13 & 27), your EU/UK Supervisory Authority / ICO, or applicable US State Attorney General.',
+      },
+      global: {
+        frameworks: ['India DPDP Act, 2023 & IT Rules 2021', 'EU GDPR & UK GDPR / ePrivacy', 'US CCPA/CPRA, CAN-SPAM & COPPA'],
+        gpcHonored: true,
+        noSaleOrAdSharing: true,
+        aiDisclosures: 'AI-assisted replies, workflows, and generated artifacts are clearly labeled inside AgentHive; workspace owners choose AI providers and retention tiers.',
+        takedownContact: this.config.legal.grievanceOfficerEmail,
       },
       entity: this.config.legal,
     };
@@ -377,9 +384,11 @@ export class ComplianceService {
     const latest = records[0] ?? null;
     const hasConsented = Boolean(latest);
     const needsUpdate = !latest || latest.noticeVersion !== NOTICE_VERSION || latest.policyHash !== POLICY_HASH;
+    const needsCookieBanner = !records.some((r) => r.noticeVersion === NOTICE_VERSION && r.policyHash === POLICY_HASH && r.source !== 'signup');
     return {
       hasConsented,
       needsUpdate,
+      needsCookieBanner,
       noticeVersion: NOTICE_VERSION,
       policyHash: POLICY_HASH,
       visitorId: opts.visitorId ?? latest?.visitorId ?? null,
@@ -401,8 +410,19 @@ export class ComplianceService {
   /* ------------------------ DPDP Data Principal Rights ------------------------ */
 
   exportUserData(userId: string, ip?: string) {
-    const user = this.db.get<{ id: string; email: string; name: string; created_at: string; last_login_at: string | null; totp_enabled_at: string | null }>(
-      'SELECT id, email, name, created_at, last_login_at, totp_enabled_at FROM users WHERE id = ?',
+    const user = this.db.get<{
+      id: string;
+      email: string;
+      name: string;
+      google_sub: string | null;
+      avatar_url: string | null;
+      created_at: string;
+      last_login_at: string | null;
+      email_verified_at: string | null;
+      totp_enabled_at: string | null;
+      password_changed_at: string | null;
+    }>(
+      'SELECT id, email, name, google_sub, avatar_url, created_at, last_login_at, email_verified_at, totp_enabled_at, password_changed_at FROM users WHERE id = ?',
       userId,
     );
     if (!user) throw notFound('User');
@@ -411,13 +431,71 @@ export class ComplianceService {
        FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ?`,
       userId,
     );
-    const activeSessions = this.db.all<{ id: string; user_agent: string | null; created_at: string; last_seen_at: string; expires_at: string }>(
-      `SELECT id, user_agent, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC`,
+    const activeSessions = this.db.all<{ id: string; user_agent: string | null; ip: string | null; created_at: string; last_seen_at: string; expires_at: string }>(
+      `SELECT id, user_agent, ip, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC`,
       userId,
     );
     const consents = this.history({ userId, limit: 200 });
     const rightsRequests = this.listRightsRequests(userId);
     const grievances = this.listGrievances(userId);
+    const assistantConversations = this.db
+      .all<{ id: string; workspace_id: string; title: string; created_at: string; updated_at: string }>(
+        'SELECT id, workspace_id, title, created_at, updated_at FROM assistant_conversations WHERE user_id = ? ORDER BY updated_at DESC',
+        userId,
+      )
+      .map((c) => ({
+        ...c,
+        messages: this.db.all<{ id: string; role: string; text: string; status: string; created_at: string }>(
+          'SELECT id, role, text, status, created_at FROM assistant_messages WHERE conversation_id = ? ORDER BY created_at ASC',
+          c.id,
+        ),
+      }));
+    const engineerSessions = this.db
+      .all<{ id: string; workspace_id: string; title: string; status: string; stage: string; source: string; ai_provider: string | null; ai_model: string | null; created_at: string; updated_at: string }>(
+        'SELECT id, workspace_id, title, status, stage, source, ai_provider, ai_model, created_at, updated_at FROM engineer_sessions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100',
+        userId,
+      )
+      .map((s) => ({
+        ...s,
+        events: this.db.all<{ turn: number; agent: string; kind: string; text: string; created_at: string }>(
+          'SELECT turn, agent, kind, text, created_at FROM engineer_events WHERE session_id = ? ORDER BY id ASC LIMIT 200',
+          s.id,
+        ),
+        files: this.db.all<{ path: string; purpose: string | null; kind: string; version: number; content: string; updated_at: string }>(
+          'SELECT path, purpose, kind, version, content, updated_at FROM engineer_files WHERE session_id = ? ORDER BY path ASC LIMIT 100',
+          s.id,
+        ),
+      }));
+    const agentChatMessages = this.db.all<{ id: string; workspace_id: string; agent_id: string; role: string; text: string; created_at: string }>(
+      'SELECT id, workspace_id, agent_id, role, text, created_at FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 500',
+      userId,
+    );
+    const phoneLinks = this.db.all<{ id: string; workspace_id: string; connection_id: string; chat_id: string; chat_name: string | null; created_at: string }>(
+      'SELECT id, workspace_id, connection_id, chat_id, chat_name, created_at FROM phone_links WHERE user_id = ? ORDER BY created_at DESC',
+      userId,
+    );
+    const editorTokens = this.db.all<{ id: string; workspace_id: string; name: string; client: string; prefix: string; created_at: string; last_used_at: string | null; expires_at: string; revoked_at: string | null }>(
+      'SELECT id, workspace_id, name, client, prefix, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC',
+      userId,
+    );
+    const deviceCodes = this.db.all<{ id: string; client: string; name: string; status: string; workspace_id: string | null; created_at: string; expires_at: string }>(
+      'SELECT id, client, name, status, workspace_id, created_at, expires_at FROM device_codes WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
+      userId,
+    );
+    const notifications = this.db.all<{ id: string; workspace_id: string; kind: string; title: string; body: string; created_at: string; read_at: string | null }>(
+      'SELECT id, workspace_id, kind, title, body, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 200',
+      userId,
+    );
+    const invites = this.db.all<{ id: string; workspace_id: string; email: string; role: string; invited_by: string | null; expires_at: string; accepted_at: string | null; created_at: string }>(
+      'SELECT id, workspace_id, email, role, invited_by, expires_at, accepted_at, created_at FROM invites WHERE LOWER(email) = LOWER(?) OR invited_by = ? ORDER BY created_at DESC LIMIT 100',
+      user.email,
+      userId,
+    );
+    const securityActivity = this.db.all<{ action: string; workspace_id: string | null; ip: string | null; created_at: string }>(
+      `SELECT action, workspace_id, ip, created_at FROM audit_log WHERE (actor_id = ? OR (target_type = 'user' AND target_id = ?)) ORDER BY id DESC LIMIT 100`,
+      userId,
+      userId,
+    );
 
     this.audit.log({
       actor: { type: 'user', id: userId, name: user.name },
@@ -429,15 +507,19 @@ export class ComplianceService {
     return {
       exportedAtUtc: nowIso(),
       exportedAtIst: formatIstTimestamp(nowIso()),
-      framework: 'India DPDP Act, 2023 (Section 11 Summary & Access)',
+      framework: 'India DPDP Act, 2023 (Section 11), EU/UK GDPR (Art. 15 & 20), US State Privacy Right to Know',
       noticeVersion: NOTICE_VERSION,
       policyHash: POLICY_HASH,
       dataPrincipal: {
         id: user.id,
         name: user.name,
         email: user.email,
+        googleLinked: Boolean(user.google_sub),
+        avatarUrl: user.avatar_url,
+        emailVerifiedAt: user.email_verified_at,
         createdAt: user.created_at,
         lastLoginAt: user.last_login_at,
+        passwordChangedAt: user.password_changed_at,
         twoFactorEnabled: Boolean(user.totp_enabled_at),
       },
       workspaces: memberships,
@@ -445,6 +527,49 @@ export class ComplianceService {
       consentHistory: consents,
       rightsRequests,
       grievances,
+      assistantConversations,
+      engineerSessions,
+      agentChatMessages,
+      phoneLinks,
+      editorTokens,
+      deviceCodes,
+      notifications,
+      invites,
+      securityActivity,
+      dataLocations: {
+        databaseTablesHoldingUserData: [
+          'users',
+          'members',
+          'sessions',
+          'recovery_codes',
+          'login_challenges',
+          'consent_records',
+          'dpdp_requests',
+          'grievance_tickets',
+          'assistant_conversations',
+          'assistant_messages',
+          'engineer_sessions',
+          'engineer_events',
+          'engineer_files',
+          'chat_messages',
+          'phone_links',
+          'phone_link_codes',
+          'tap_links',
+          'api_tokens',
+          'device_codes',
+          'oauth_states',
+          'notifications',
+          'invites',
+          'audit_log',
+        ],
+        externalServicesIfConfiguredByWorkspace: [
+          'AI Model Providers (Google Gemini, NVIDIA NIM, OpenRouter, Cohere, Requesty, Agnes AI, BlazeAPI, xKiro, custom OpenAI endpoints)',
+          'Google OAuth / Gmail / Calendar / Drive / Sheets / YouTube',
+          'Meta (Instagram & WhatsApp)',
+          'Telegram, Slack, GitHub, Notion, Twilio, Razorpay, Bluesky, Discord, Shopify',
+          'Supabase Postgres & Private Storage Bucket (when hosted with SUPABASE_DB_URL)',
+        ],
+      },
     };
   }
 
