@@ -2,20 +2,47 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowUp, History, MessageSquarePlus, Plus, Trash2, Wand2 } from 'lucide-react';
-import { useWs } from '../lib/session';
+import { CircleHelp, History, ListChecks, MessageSquarePlus, Plus, ShieldCheck, Trash2, Wand2, Workflow } from 'lucide-react';
+import { useSession, useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useAction, useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
-import type { AssistantConversationSummary, AssistantMessage, AssistantSuggestion } from '../lib/types';
+import type { AssistantConversationSummary, AssistantMessage } from '../lib/types';
 import { Button, ErrorState, IconButton, Kbd, Loading, Notice } from '../ui/kit';
 import { Sheet, useConfirm } from '../ui/overlay';
 import { useToast } from '../ui/toast';
-import { iconFor } from './automations/shared';
 import { Markdown } from './assistant/Markdown';
 import { AssistantBubble, Composer, isWorking, type ConversationData, type Status } from './assistant/Chat';
 import { ArtSpark } from '../ui/art';
 import { AiModelPicker } from '../ui/AiModelPicker';
+import { GuidedTour, type GuidedTourStep, useGuidedTour } from '../ui/GuidedTour';
+
+const ASSISTANT_TOUR: GuidedTourStep[] = [
+  {
+    title: 'Describe the workflow you want',
+    description: 'Explain the outcome in your own words, such as what should happen when a customer contacts your business.',
+    details: ['Mention the apps or people involved if you know them.', 'You can start with a simple goal and add detail in the conversation.'],
+    icon: MessageSquarePlus,
+  },
+  {
+    title: 'The Assistant prepares a draft',
+    description: 'It uses your connected apps and AI team to turn the request into an automation you can inspect.',
+    details: ['If something important is missing, it can ask a follow-up question.', 'If an app needs connecting, the draft will make that clear.'],
+    icon: Workflow,
+  },
+  {
+    title: 'Review and refine it together',
+    description: 'Check the steps and settings before enabling anything. Ask the Assistant to change the draft if needed.',
+    details: ['The Assistant checks the draft for setup problems.', 'You can keep refining it in the same conversation.'],
+    icon: ListChecks,
+  },
+  {
+    title: 'You decide when it runs',
+    description: 'A new automation stays off until you review it and turn it on.',
+    details: ['Nothing is sent or run just because you asked for a draft.', 'You can pause or edit the automation later.'],
+    icon: ShieldCheck,
+  },
+];
 
 /* ---------------------------------------------------------- history list */
 function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (id: string) => void; onNew: () => void }) {
@@ -116,55 +143,18 @@ function Thread({ data, onSend, aiReady }: { data: ConversationData; onSend: (t:
 /* ------------------------------------------------------------- empty state */
 function Start({ status, onSend, busy }: { status?: Status; onSend: (t: string) => void; busy: boolean }) {
   const { to } = useWs();
-  const [all, setAll] = useState(false);
-  const ideas = status?.suggestions ?? [];
-  const shown = all ? ideas : ideas.slice(0, 4);
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col justify-center px-4 py-10 sm:px-6">
       <div className="page-enter mb-6 text-center">
         <ArtSpark />
-        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-[1.7rem]">What do you want to automate?</h1>
+        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-[1.7rem]">Describe a workflow</h1>
       </div>
       {status && !status.aiConfigured && (
         <Notice tone="signal" title="The Assistant needs an AI key" className="mb-4" action={<Link to={to('settings/ai')}><Button size="sm">Open AI settings</Button></Link>}>
-          Add a Gemini key or configure an AI provider in Render before using the Assistant. Until then you can still pick a ready-made template.
+          Add a Gemini key or configure an AI provider in Render before using the Assistant.
         </Notice>
       )}
-      <Composer big autoFocus onSend={onSend} busy={busy} disabled={status ? !status.aiConfigured : false} placeholder="Tell me what to build, for example: reply to my Instagram DMs and hand angry customers to me" />
-      <div className="mt-4 flex flex-wrap justify-center gap-2" role="list" aria-label="Ideas">
-        {shown.map((s) => {
-          const Icon = iconFor(s.icon);
-          return (
-            <button key={s.id} role="listitem" disabled={busy || (status ? !status.aiConfigured : true)} onClick={() => onSend(s.prompt)} className="inline-flex items-center gap-1.5 rounded-full border border-line2 bg-panel px-3.5 py-1.5 text-[13.5px] text-muted transition-colors hover:border-brand hover:text-ink disabled:opacity-50">
-              <Icon size={14} className="text-brand" />
-              {s.title}
-            </button>
-          );
-        })}
-        {ideas.length > 4 && (
-          <button onClick={() => setAll((v) => !v)} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13.5px] font-medium text-brand hover:underline">
-            {all ? 'Show fewer' : 'See all ideas'}
-          </button>
-        )}
-      </div>
-      <p className="mt-8 text-center text-[13.5px] text-muted">
-        Prefer to build it yourself?{' '}
-        <Link to={to('automations?new=1')} className="font-medium text-brand hover:underline">
-          Start from a template or a blank canvas
-        </Link>
-      </p>
-      <ul className="mx-auto mt-6 grid max-w-2xl gap-3 text-[13px] text-muted sm:grid-cols-3">
-        {[
-          ['Describe it', 'in your own words. No setup screens.'],
-          ['I build a draft', 'using your connected apps and team, and check it works.'],
-          ['You stay in control', 'Nothing runs until you review it and turn it on.'],
-        ].map(([t, d]) => (
-          <li key={t} className="rounded-xl border border-line bg-panel px-3.5 py-3">
-            <span className="block font-medium text-ink">{t}</span>
-            {d}
-          </li>
-        ))}
-      </ul>
+      <Composer big autoFocus onSend={onSend} busy={busy} disabled={status ? !status.aiConfigured : false} placeholder="Describe what should happen and when…" />
     </div>
   );
 }
@@ -172,6 +162,7 @@ function Start({ status, onSend, busy }: { status?: Status; onSend: (t: string) 
 /* -------------------------------------------------------------------- page */
 export default function Assistant() {
   const { api, to, wid, can, ws, refresh } = useWs();
+  const { user } = useSession();
   const { cid } = useParams();
   const nav = useNavigate();
   const [search] = useSearchParams();
@@ -257,6 +248,11 @@ export default function Assistant() {
   // Arriving from "Ask the Assistant" on an automation or a failed run: open a conversation about it, optionally with a first question.
   const automationParam = search.get('automation');
   const promptParam = search.get('prompt');
+  const askParam = search.get('ask');
+  const tour = useGuidedTour(
+    `agenthive:guided-tour:assistant:v1:${user?.id ?? wid}`,
+    can('admin') && !cid && !automationParam && !askParam,
+  );
   const startedFor = useRef<string | null>(null);
   useEffect(() => {
     if (cid || !automationParam || startedFor.current === automationParam) return;
@@ -279,7 +275,6 @@ export default function Assistant() {
   }, [cid, automationParam]);
 
   // Arriving from the Home box or a shortcut with a first question: start the conversation straight away.
-  const askParam = search.get('ask');
   const askedFor = useRef<string | null>(null);
   useEffect(() => {
     if (cid || automationParam || !askParam || askedFor.current === askParam || !can('admin') || !status.data?.aiConfigured) return;
@@ -318,6 +313,11 @@ export default function Assistant() {
           <Wand2 size={18} className="text-brand" aria-hidden />
           <h2 className="font-display text-base font-semibold">Assistant</h2>
           {can('admin') && (
+            <Button size="sm" icon={<CircleHelp size={15} />} onClick={tour.replay}>
+              How it works
+            </Button>
+          )}
+          {can('admin') && (
             <div className="ml-1">
               <AiModelPicker
                 compact
@@ -344,6 +344,13 @@ export default function Assistant() {
           <HistoryList activeId={cid} onPick={pick} onNew={newChat} />
         </div>
       </Sheet>
+      <GuidedTour
+        open={tour.open}
+        onClose={tour.dismiss}
+        title="Your Assistant, step by step"
+        description="A quick guide to creating an automation you control."
+        steps={ASSISTANT_TOUR}
+      />
     </div>
   );
 }

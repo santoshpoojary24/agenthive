@@ -156,10 +156,12 @@
 .live-dot { animation: breathe 1.8s ease-in-out infinite; }
 @keyframes sheet-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pop-in { from { transform: translateY(6px) scale(0.985); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes guided-step-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 .sheet-in { animation: sheet-in 0.16s ease-out; }
 .pop-in { animation: pop-in 0.14s ease-out; }
+.guided-step-enter { animation: guided-step-in 0.24s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .live-dot, .sheet-in, .pop-in { animation: none; }
+  .live-dot, .sheet-in, .pop-in, .guided-step-enter { animation: none; }
   * { transition-duration: 0.01ms !important; }
 }
 

@@ -3,8 +3,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Code2, History, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus } from 'lucide-react';
-import { useWs } from '../lib/session';
+import { CircleHelp, Code2, Eye, History, ListChecks, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus } from 'lucide-react';
+import { useSession, useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
@@ -15,24 +15,36 @@ import { useToast } from '../ui/toast';
 import { Composer } from './assistant/Chat';
 import { EditorsPanel } from './engineer/Editors';
 import { Thread } from './engineer/Thread';
-import { ROLE_COLOR } from './engineer/Blocks';
 import { StaffBadge } from '../ui/badge';
 import { AiModelPicker } from '../ui/AiModelPicker';
+import { GuidedTour, type GuidedTourStep, useGuidedTour } from '../ui/GuidedTour';
 
-const EXAMPLES = [
-  'Build a modern responsive restaurant & cafe website with menu tabs, table reservation form, gallery, and mobile navigation',
-  'Create a sleek SaaS landing page with hero section, interactive pricing toggle, testimonials, FAQ accordion, and newsletter signup',
-  'A React form for booking an appointment, with validation',
-  'A small Express API with a /health route and one POST route that saves notes to a JSON file',
-];
 const PROFILE_COLORS = ['#0E8A6B', '#2F6FED', '#7A4FD0', '#C26A00', '#B83A5B', '#0F766E'];
-const TEAM: { role: string; does: string }[] = [
-  { role: 'Manager', does: 'Chats with you directly first for casual talk & quick questions, and hands build work to the team' },
-  { role: 'Analyst', does: 'Works out what you really want built, and asks when key details are missing' },
-  { role: 'Architect', does: 'Plans the files and the steps' },
-  { role: 'Developer', does: 'Writes each file' },
-  { role: 'Tester', does: 'Writes the tests' },
-  { role: 'Reviewer', does: 'Reads it all, and sends problems back to be fixed' },
+const ENGINEER_TOUR: GuidedTourStep[] = [
+  {
+    title: 'Tell the Engineer what to build',
+    description: 'Describe a website, app, API, or code change in plain language. You can also chat with the Engineering Manager.',
+    details: ['Include your goal, audience, and any must-have features.', 'You can start broad and clarify details as the team asks.'],
+    icon: MessageSquarePlus,
+  },
+  {
+    title: 'The team plans the work',
+    description: 'The Analyst clarifies requirements and the Architect turns them into a practical implementation plan.',
+    details: ['Answer follow-up questions right in the conversation.', 'The plan and progress stay attached to this chat.'],
+    icon: ListChecks,
+  },
+  {
+    title: 'Build, test, and review',
+    description: 'The Developer creates the code, then the Tester and Reviewer check the result and send issues back to be fixed.',
+    details: ['Follow each step as it happens.', 'Ask for adjustments whenever you want.'],
+    icon: Code2,
+  },
+  {
+    title: 'Preview and take your work with you',
+    description: 'Inspect the finished files and choose what to do next; the Engineer does not publish or deploy your work for you.',
+    details: ['Static websites can be previewed in a sandbox in the chat.', 'Download the project or continue in VS Code when you are ready.'],
+    icon: Eye,
+  },
 ];
 
 function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (id: string) => void; onNew: () => void }) {
@@ -131,7 +143,7 @@ function Start({
       <div className="mx-auto max-w-3xl">
         <h2 className="font-display text-2xl font-semibold tracking-tight sm:text-[28px]">What do you want built?</h2>
         <p className="mt-2 text-[15px] text-muted">
-          Say hi to chat directly with our Engineering Manager, or describe your website/app for the full team to plan, write, review, and preview live.
+          Describe your idea or ask the Engineering Manager a question.
         </p>
         {liveSessions.length > 0 && (
           <div className="mt-4 space-y-2" data-testid="eng-bg-active">
@@ -259,29 +271,6 @@ function Start({
             placeholder={activeProfile ? `Chat with ${activeProfile.name} or ask to build…` : 'Say hi to the Manager, or describe a website/app to build…'}
           />
         </div>
-        <div className="mt-4 flex flex-wrap gap-2" role="list" aria-label="Ideas">
-          {EXAMPLES.map((x) => (
-            <button key={x} role="listitem" disabled={busy || !aiReady} onClick={() => onSend(x)} className="rounded-full border border-line2 bg-panel px-3.5 py-1.5 text-left text-[13.5px] text-muted transition-colors hover:border-brand hover:text-ink disabled:opacity-50">
-              {x}
-            </button>
-          ))}
-        </div>
-
-        <h3 className="mt-10 text-sm font-semibold">How your AI Engineering team works</h3>
-        <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
-          {TEAM.map((m) => (
-            <li key={m.role} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-3">
-              <StaffBadge name={m.role} color={ROLE_COLOR[m.role]} size={32} />
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{m.role}</p>
-                <p className="text-[13px] text-muted">{m.does}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <Notice tone="info" className="mt-6" title="What to expect">
-          Each step is planned, written, and reviewed cleanly. Static HTML/CSS/JS websites include a live sandboxed preview right in the chat so you can inspect the design, switch desktop/mobile views, and download the site bundle.
-        </Notice>
       </div>
     </div>
   );
@@ -291,6 +280,7 @@ function Start({
 export default function Engineer() {
   const { sid } = useParams();
   const { api, can, ws, wid, to, refresh } = useWs();
+  const { user } = useSession();
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -310,6 +300,7 @@ export default function Engineer() {
   const [profColor, setProfColor] = useState('#0E8A6B');
   const [profAiProvider, setProfAiProvider] = useState('');
   const [profAiModel, setProfAiModel] = useState('');
+  const tour = useGuidedTour(`agenthive:guided-tour:engineer:v1:${user?.id ?? wid}`, can('member') && !sid);
   const [draftAi, setDraftAi] = useState<{ provider: string; model: string }>({
     provider: ws.aiProvider ?? '',
     model: ws.aiModel ?? '',
@@ -482,6 +473,9 @@ export default function Engineer() {
         <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:px-6">
           <Code2 size={18} className="text-brand" aria-hidden />
           <h1 className="whitespace-nowrap font-display text-base font-semibold">AI Engineer</h1>
+          <Button size="sm" icon={<CircleHelp size={15} />} onClick={tour.replay}>
+            How it works
+          </Button>
           <div className="ml-1">
             <AiModelPicker
               compact
@@ -618,6 +612,13 @@ export default function Engineer() {
           </div>
         </form>
       </Sheet>
+      <GuidedTour
+        open={tour.open}
+        onClose={tour.dismiss}
+        title="Your AI Engineer, step by step"
+        description="A quick guide to turning an idea into reviewed code."
+        steps={ENGINEER_TOUR}
+      />
     </div>
   );
 }
