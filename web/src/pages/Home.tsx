@@ -34,6 +34,7 @@ function AssistantPrompt() {
   const [text, setText] = useState('');
   return (
     <form
+      data-tour="home-assistant-prompt"
       className="mb-7 flex flex-wrap items-end gap-3 rounded-[10px] border border-line bg-panel p-3 sm:p-4"
       onSubmit={(e) => {
         e.preventDefault();
@@ -278,7 +279,7 @@ export function Home() {
   return (
     <Page>
       <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div data-tour="home-intro">
           <h1 className="text-[2rem] font-semibold sm:text-[2.4rem]">
             {greeting()}
             {first ? `, ${first}` : ''}.

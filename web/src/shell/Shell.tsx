@@ -14,6 +14,7 @@ import { Menu, MenuDivider, MenuItem } from '../ui/overlay';
 import { StaffBadge, PersonBadge } from '../ui/badge';
 import { CommandPalette } from './CommandPalette';
 import { AssistantLauncher } from './AssistantLauncher';
+import { WorkspaceOnboarding } from './WorkspaceOnboarding';
 import { CurrencySwitcher } from '../ui/CurrencySwitcher';
 import { useCurrency } from '../lib/currency';
 import { COMPANY_ITEMS, isCompanyPath, useSidebarPrefs } from '../lib/nav';
@@ -501,6 +502,7 @@ export function Shell() {
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <AssistantLauncher />
+      <WorkspaceOnboarding />
     </div>
   );
 }

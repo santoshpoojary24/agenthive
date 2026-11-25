@@ -157,11 +157,16 @@
 @keyframes sheet-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pop-in { from { transform: translateY(6px) scale(0.985); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes guided-step-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes spotlight-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes spotlight-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 18%, transparent), 0 0 28px color-mix(in srgb, var(--brand) 32%, transparent); } }
 .sheet-in { animation: sheet-in 0.16s ease-out; }
 .pop-in { animation: pop-in 0.14s ease-out; }
 .guided-step-enter { animation: guided-step-in 0.24s ease-out; }
+.spotlight-dim { animation: spotlight-in 0.18s ease-out; }
+.spotlight-outline { border: 2px solid var(--brand); border-radius: 12px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent); animation: spotlight-pulse 1.4s ease-in-out infinite; }
+.spotlight-card { max-height: calc(100dvh - 2rem); overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 1rem; box-shadow: 0 20px 60px -18px rgba(0, 0, 0, 0.7); animation: pop-in 0.18s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .live-dot, .sheet-in, .pop-in, .guided-step-enter { animation: none; }
+  .live-dot, .sheet-in, .pop-in, .guided-step-enter, .spotlight-dim, .spotlight-outline, .spotlight-card { animation: none; }
   * { transition-duration: 0.01ms !important; }
 }
 

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronRight, Search } from 'lucide-react';
+import { CircleHelp, ChevronRight, Search } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { useWQuery } from '../lib/query';
+import { guidedTourKey, workspaceOnboardingKey } from '../lib/onboarding';
+import { store } from '../lib/storage';
 import type { Agent, AppDef, Connection } from '../lib/types';
 import { timeAgo } from '../lib/format';
 import { Button, Empty, ErrorState, Input, Loading, Notice, Page, PageHeader, Pill } from '../ui/kit';
@@ -12,9 +14,16 @@ import { BadgeStack, connectionName, oauthLabel, useOAuthStart, type AppsRespons
 import { ConnectModal } from './apps/ConnectModal';
 import { ManageSheet } from './apps/ManageSheet';
 import { ArtApps } from '../ui/art';
+import { SpotlightTour, type SpotlightTourStep, useSpotlightTour } from '../ui/SpotlightTour';
+
+const APPS_TOUR: SpotlightTourStep[] = [
+  { path: 'apps', target: 'apps-overview', title: 'Connect the tools you use', description: 'Connected apps let your AI team work with your business tools. You stay in control of which apps are connected.' },
+  { path: 'apps', target: 'apps-search', title: 'Find an app', description: 'Search the catalog or browse by category. Some apps need an administrator to connect them.' },
+  { path: 'apps', target: 'apps-first-entry', title: 'Connect only what you need', description: 'Choose an app to review its connection options. Assign it to the employees who should use it.' },
+];
 
 export default function Apps() {
-  const { can, to } = useWs();
+  const { can, to, wid } = useWs();
   const { user } = useSession();
   const toast = useToast();
   const [sp, setSp] = useSearchParams();
@@ -26,6 +35,7 @@ export default function Apps() {
   const [manageId, setManageId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const handled = useRef(false);
+  const tour = useSpotlightTour(guidedTourKey('apps', user?.id, wid), can('member') && store.get(workspaceOnboardingKey(wid)) !== 'active');
 
   const agents = agentsQ.data?.agents ?? [];
   const catalog = q.data?.catalog ?? [];
@@ -82,7 +92,13 @@ export default function Apps() {
 
   return (
     <Page>
-      <PageHeader title="Apps" subtitle="Connect the tools your business already uses. Your AI employees can then use them for you, within the limits you set." />
+      <div data-tour="apps-overview">
+        <PageHeader
+          title="Apps"
+          subtitle="Connect the tools your business already uses. Your AI employees can then use them for you, within the limits you set."
+          actions={<Button size="sm" icon={<CircleHelp size={15} />} onClick={tour.replay}>How it works</Button>}
+        />
+      </div>
       {errorBanner && (
         <Notice tone="danger" title="That did not connect" className="mb-5" action={<Button size="sm" onClick={() => setErrorBanner(null)}>Dismiss</Button>}>
           {errorBanner}
@@ -125,21 +141,21 @@ export default function Apps() {
           <h2 className="text-lg font-semibold">{connections.length ? 'Add another app' : 'Pick an app to connect'}</h2>
           <div className="relative w-full sm:w-64">
             <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search apps" className="pl-8" aria-label="Search apps" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search apps" className="pl-8" aria-label="Search apps" data-tour="apps-search" />
           </div>
         </div>
         {!can('admin') && <Notice tone="info" className="mb-4">Only admins can connect apps. Ask an admin to connect the ones you need.</Notice>}
         {groups.length === 0 && <Empty art={<ArtApps />} title="No app matches that">Try a different word, like “mail” or “payments”.</Empty>}
         <div className="space-y-6">
-          {groups.map(([cat, apps]) => (
+          {groups.map(([cat, apps], groupIndex) => (
             <div key={cat}>
               <h3 className="mb-1.5 text-sm font-medium text-muted">{cat}</h3>
               <ul className="divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-panel">
-                {apps.map((a) => {
+                {apps.map((a, appIndex) => {
                   const one = !!a.connect.oauth?.ready;
                   const has = connectedProviders.has(a.key);
                   return (
-                    <li key={a.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
+                    <li key={a.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5" data-tour={groupIndex === 0 && appIndex === 0 ? 'apps-first-entry' : undefined}>
                       <AppIcon provider={a.key} color={a.color} size={40} />
                       <span className="min-w-[12rem] flex-1">
                         <span className="block font-semibold">{a.name}</span>
@@ -187,6 +203,7 @@ export default function Apps() {
         />
       )}
       {managed && <ManageSheet connection={managed} def={defOf(managed.provider)} agents={agents} onClose={() => setManageId(null)} />}
+      <SpotlightTour open={tour.open} onClose={tour.dismiss} steps={APPS_TOUR} />
     </Page>
   );
 }

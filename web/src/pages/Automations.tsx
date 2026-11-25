@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Clapperboard, Cpu, GitPullRequest, Lightbulb, MoreHorizontal, Plus, Send, Sparkles, Trash2, TrendingUp, Workflow, type LucideIcon } from 'lucide-react';
-import { useWs } from '../lib/session';
+import { CircleHelp, Clapperboard, Cpu, GitPullRequest, Lightbulb, MoreHorizontal, Plus, Send, Sparkles, Trash2, TrendingUp, Workflow, type LucideIcon } from 'lucide-react';
+import { useSession, useWs } from '../lib/session';
 import { useAction, useWQuery } from '../lib/query';
+import { guidedTourKey, workspaceOnboardingKey } from '../lib/onboarding';
+import { store } from '../lib/storage';
+import { SpotlightTour, type SpotlightTourStep, useSpotlightTour } from '../ui/SpotlightTour';
 import { timeAgo } from '../lib/format';
 import type { AutomationSummary, Issue } from '../lib/types';
 import { Empty, ErrorState, IconButton, Loading, Page, PageHeader, Pill, Switch } from '../ui/kit';
@@ -24,6 +27,11 @@ const IDEA_TILES: { theme: string; title: string; text: string; icon: LucideIcon
   { theme: 'new', title: 'New this month', text: 'The newest ready-made ideas', icon: Lightbulb },
 ];
 
+const AUTOMATION_TOUR: SpotlightTourStep[] = [
+  { path: 'automations', target: 'automation-create', title: 'Create a workflow', description: 'Build one with the Assistant or start with a ready-made automation and edit it yourself.' },
+  { path: 'automations', target: 'automation-ideas', title: 'Start with an idea', description: 'Browse examples by theme. Choosing one opens a setup flow; it does not turn the automation on.' },
+];
+
 function IdeaStrip({ onOpen }: { onOpen: (theme: string) => void }) {
   return (
     <section className="mt-8" aria-labelledby="ideas-h">
@@ -34,7 +42,7 @@ function IdeaStrip({ onOpen }: { onOpen: (theme: string) => void }) {
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {IDEA_TILES.map((t) => (
           <li key={t.theme}>
-            <button type="button" onClick={() => onOpen(t.theme)} data-idea={t.theme} className="row-hover flex h-full w-full items-start gap-3 rounded-xl border border-line bg-panel p-3.5 text-left transition-colors hover:border-line2">
+            <button type="button" onClick={() => onOpen(t.theme)} data-idea={t.theme} data-tour={t.theme === 'trending' ? 'automation-ideas' : undefined} className="row-hover flex h-full w-full items-start gap-3 rounded-xl border border-line bg-panel p-3.5 text-left transition-colors hover:border-line2">
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-tint text-brand">
                 <t.icon size={18} />
               </span>
@@ -56,7 +64,8 @@ interface ListResponse {
 }
 
 export default function Automations() {
-  const { api, to, can } = useWs();
+  const { api, to, can, wid } = useWs();
+  const { user } = useSession();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
   const confirm = useConfirm();
@@ -67,6 +76,7 @@ export default function Automations() {
   const setStatus = useSetStatus((id, issues) => setProblems({ id, issues }));
   const remove = useAction((id: string) => api.del(`/automations/${id}`), { invalidate: ['/automations'], success: 'Automation deleted.' });
   const admin = can('admin');
+  const tour = useSpotlightTour(guidedTourKey('automations', user?.id, wid), can('admin') && store.get(workspaceOnboardingKey(wid)) !== 'active');
   const newOpen = sp.get('new') === '1' && admin;
   const openIdeas = (theme: string) => setSp(new URLSearchParams({ new: '1', theme }), { replace: true });
   const closeNew = () => {
@@ -81,7 +91,7 @@ export default function Automations() {
   const { automations, stats } = q.data!;
   const defs = new Map((catalog.data?.nodes ?? []).map((n) => [n.type, n]));
   const create = admin ? (
-    <span className="flex flex-wrap items-center gap-2">
+    <span data-tour="automation-create" className="flex flex-wrap items-center gap-2">
       <Button icon={<Sparkles size={16} />} onClick={() => nav(to('assistant'))} title="Describe what you want and the Assistant builds it">
         Build with the Assistant
       </Button>
@@ -93,7 +103,18 @@ export default function Automations() {
 
   return (
     <Page>
-      <PageHeader title="Automations" subtitle="Workflows that start on their own: when a customer messages you, a form is submitted, or the clock strikes nine." actions={create} />
+      <PageHeader
+        title="Automations"
+        subtitle="Workflows that start on their own: when a customer messages you, a form is submitted, or the clock strikes nine."
+        actions={
+          admin ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {create}
+              <Button size="sm" icon={<CircleHelp size={15} />} onClick={tour.replay}>How it works</Button>
+            </div>
+          ) : undefined
+        }
+      />
       {automations.length > 0 && (
         <p className="mb-5 max-w-[70ch] text-[15px] text-muted">
           <span className="num text-text">{stats.active}</span> {stats.active === 1 ? 'automation is' : 'automations are'} on. In the last 7 days they ran <span className="num text-text">{stats.runs7d}</span> {stats.runs7d === 1 ? 'time' : 'times'}
@@ -189,6 +210,7 @@ export default function Automations() {
       {admin && <IdeaStrip onOpen={openIdeas} />}
       <NewAutomationModal open={newOpen} onClose={closeNew} initialTheme={sp.get('theme') ?? undefined} />
       <IssuesModal open={!!problems} onClose={() => setProblems(null)} automationId={problems?.id} issues={problems?.issues ?? []} />
+      <SpotlightTour open={tour.open} onClose={tour.dismiss} steps={AUTOMATION_TOUR} />
     </Page>
   );
 }

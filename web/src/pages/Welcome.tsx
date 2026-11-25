@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { api, errorText } from '../lib/api';
 import { useSession } from '../lib/session';
+import { store } from '../lib/storage';
+import { workspaceOnboardingKey } from '../lib/onboarding';
 import type { PackInfo, Workspace } from '../lib/types';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Check2, Field, Input, Notice, Select, Textarea } from '../ui/kit';
@@ -41,6 +43,7 @@ export function Welcome() {
       const businessType = type === 'Something else' ? custom.trim() || 'Business' : type;
       // Leaving "pack" out lets AgentHive pick the starter pack that fits the business; null means none.
       const out = await api.post<{ workspace: Workspace }>('/agency/clients', { name, businessType, description: description || undefined, website: website || undefined, timezone: tz, ...(pack && usePack ? {} : { pack: null }) });
+      if (workspaces.length === 0) store.set(workspaceOnboardingKey(out.workspace.id), 'active');
       await refresh();
       nav(`/w/${out.workspace.id}`, { replace: true });
     } catch (err) {
