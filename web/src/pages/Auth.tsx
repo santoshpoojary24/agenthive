@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../lib/api';
 import { useSession } from '../lib/session';
 import type { User, Workspace } from '../lib/types';
@@ -83,11 +83,13 @@ const OrDivider = () => (
 
 function useAfterAuth() {
   const nav = useNavigate();
+  const qc = useQueryClient();
   const { setMe } = useSession();
   const [sp] = useSearchParams();
   const next = sp.get('next');
   return (me: { user: User; workspaces: Workspace[] }) => {
     setMe(me);
+    void qc.invalidateQueries({ queryKey: ['consent'] });
     const safe = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
     nav(safe ?? (me.workspaces[0] ? `/w/${me.workspaces[0].id}` : '/welcome'), { replace: true });
   };
@@ -249,6 +251,10 @@ export function Signup() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!consentAccepted) {
+      setError('Please tick the DPDP Act 2023 consent box above before creating your account.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -304,7 +310,7 @@ export function Signup() {
             <Link to="/terms" className="font-medium text-brand hover:underline">Terms</Link>.
           </span>
         </label>
-        <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!consentAccepted}>
+        <Button type="submit" variant="primary" className="w-full" loading={busy}>
           {first ? 'Create admin account' : 'Create account'}
         </Button>
       </form>

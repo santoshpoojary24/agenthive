@@ -92,7 +92,7 @@ export class WorkspaceService {
       aiModel: settings.aiModel ?? null,
       monthlyBudgetUsd: w.monthly_budget_usd,
       paused: Boolean(w.paused),
-      ownGeminiKey: Boolean(w.gemini_key_enc),
+      ownGeminiKey: Boolean(w.gemini_key_enc || this.llm.externalGoogleKey(w.id)),
       aiKeySource: this.llm.keySource(w.id),
       createdAt: w.created_at,
       brand: { name: brand.name ?? '', color: brand.color ?? '' },
@@ -247,8 +247,10 @@ export class WorkspaceService {
   /** Gives another workspace the same AI key (an agency using one key for its clients). The key never leaves the server. */
   copyAiKey(fromWorkspaceId: string, toWorkspaceId: string, actor: Actor): boolean {
     const from = this.row(fromWorkspaceId);
-    if (!from.gemini_key_enc) return false;
-    const key = this.box.decrypt(from.gemini_key_enc, `ws-gemini:${fromWorkspaceId}`);
+    const key = from.gemini_key_enc
+      ? this.box.decrypt(from.gemini_key_enc, `ws-gemini:${fromWorkspaceId}`)
+      : this.llm.externalGoogleKey(fromWorkspaceId);
+    if (!key) return false;
     this.db.run('UPDATE workspaces SET gemini_key_enc = ?, updated_at = ? WHERE id = ?', this.box.encrypt(key, `ws-gemini:${toWorkspaceId}`), nowIso(), toWorkspaceId);
     this.llm.forgetKey();
     this.audit.log({ workspaceId: toWorkspaceId, actor, action: 'workspace.ai_key_set', target: { type: 'workspace', id: toWorkspaceId }, detail: { copiedFromYourOtherWorkspace: true } });

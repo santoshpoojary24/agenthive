@@ -376,9 +376,9 @@ export function FeaturesTab() {
   const { can } = useWs();
   const { q, settings, save } = useFeatures();
   const admin = can('admin');
-  const [sla, setSla] = useState('30');
+  const [slaDraft, setSlaDraft] = useState<string | null>(null);
   useEffect(() => {
-    if (settings) setSla(String(settings.routing.slaMinutes));
+    if (settings) setSlaDraft(null);
   }, [settings?.routing.slaMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
   const { hash } = useLocation();
   const ready = Boolean(settings);
@@ -387,6 +387,7 @@ export function FeaturesTab() {
   }, [hash, ready]);
   if (q.isLoading) return <Loading />;
   if (q.isError || !settings) return <ErrorState error={q.error} retry={() => q.refetch()} />;
+  const sla = slaDraft ?? String(settings.routing.slaMinutes);
   const slaNum = Number(sla);
   const slaValid = Number.isInteger(slaNum) && slaNum >= 1 && slaNum <= 1440;
   return (
@@ -405,7 +406,7 @@ export function FeaturesTab() {
         }
       >
         <Field label="Nudge me after (minutes)" error={slaValid ? undefined : 'Use a whole number from 1 to 1440.'}>
-          <Input className="max-w-[10rem]" inputMode="numeric" value={sla} disabled={!admin} onChange={(e) => setSla(e.target.value.replace(/[^\d]/g, ''))} />
+          <Input className="max-w-[10rem]" inputMode="numeric" value={sla} disabled={!admin} onChange={(e) => setSlaDraft(e.target.value.replace(/[^\d]/g, ''))} />
         </Field>
       </Card>
 

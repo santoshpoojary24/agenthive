@@ -5,7 +5,7 @@ import { errorText } from '../lib/api';
 import { Button } from './kit';
 import { useToast } from './toast';
 
-const HIDDEN_PATHS = ['/cookies', '/consent', '/privacy', '/terms', '/book/'];
+const HIDDEN_PATHS = ['/cookies', '/consent', '/privacy', '/terms', '/book/', '/login', '/signup', '/welcome', '/invite', '/connect/'];
 
 export function ConsentBanner() {
   const { pathname } = useLocation();
@@ -29,7 +29,7 @@ export function ConsentBanner() {
     <aside
       role="dialog"
       aria-label="Cookie and DPDP consent notice"
-      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-4xl rounded-xl border border-line2 bg-panel p-4 shadow-lg sm:inset-x-6 sm:bottom-5 sm:p-5"
+      className="fixed inset-x-3 bottom-3 z-50 rounded-xl border border-line2 bg-panel p-3.5 shadow-lg sm:left-auto sm:right-4 sm:max-w-md sm:p-4"
     >
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1.5 text-sm">

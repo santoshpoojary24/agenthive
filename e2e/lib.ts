@@ -18,7 +18,17 @@ export interface Env {
 export async function boot(opts: { viewport?: { width: number; height: number }; colorScheme?: 'light' | 'dark' } = {}): Promise<Env> {
   const h = await createHarness({ webRoot: path.join(ROOT, 'dist', 'web') });
   // A fake microphone, allowed without a prompt, so the Talk button can be tried for real.
-  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+  const launchOpts = { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] };
+  let browser: Browser;
+  try {
+    browser = await chromium.launch(launchOpts);
+  } catch {
+    try {
+      browser = await chromium.launch({ ...launchOpts, channel: 'chrome' });
+    } catch {
+      browser = await chromium.launch({ ...launchOpts, channel: 'msedge' });
+    }
+  }
   const ctx = await browser.newContext({ viewport: opts.viewport ?? { width: 1360, height: 860 }, colorScheme: opts.colorScheme ?? 'light', baseURL: h.baseUrl, deviceScaleFactor: 1, permissions: ['microphone'] });
   const page = await ctx.newPage();
   const problems: string[] = [];

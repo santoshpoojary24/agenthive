@@ -223,7 +223,13 @@ export class LlmGateway {
 
   /** The Gemini key this workspace's AI calls use: its own, external override, else the server's. Used by the voice engine. */
   keyFor(workspaceId: string): string | undefined {
-    return this.resolvedProviders(workspaceId).find((p) => p.id === 'google')?.apiKey;
+    return this.resolvedProviders(workspaceId).find((p) => p.id === 'google')?.apiKey ?? this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
+  }
+
+  /** Returns an enabled workspace-added external Google key, if present. */
+  externalGoogleKey(workspaceId: string): string | undefined {
+    const row = this.externalKeyRows(workspaceId).find((r) => r.provider_id === 'google');
+    return row ? this.decryptExternalKey(row) : undefined;
   }
 
   /** 'workspace' = workspace-added key(s), 'platform' = server key, null = not configured */
@@ -267,7 +273,7 @@ export class LlmGateway {
       const override = extByPid.get(p.id);
       const overrideKey = override ? this.decryptExternalKey(override) : undefined;
       if (p.id === 'google') {
-        const key = overrideKey ?? wsGoogleKey ?? p.apiKey;
+        const key = overrideKey ?? wsGoogleKey ?? p.apiKey ?? this.config.gemini.apiKey;
         return {
           ...p,
           apiKey: key,

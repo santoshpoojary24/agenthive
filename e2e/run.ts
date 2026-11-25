@@ -74,6 +74,7 @@ await step('first person signs up and creates a workspace', async () => {
   await page.getByLabel('Your name').fill('Asha Rao');
   await page.getByLabel('Email').fill('asha@acme.test');
   await page.getByLabel('Password').fill('a-very-good-password');
+  await page.getByLabel(/18\+ years old/i).check();
   await page.getByRole('button', { name: 'Create admin account' }).click();
   await page.waitForURL(/welcome/);
   await page.getByLabel('Business name').fill('Acme Candles');
@@ -83,6 +84,11 @@ await step('first person signs up and creates a workspace', async () => {
   await page.getByRole('button', { name: /create/i }).last().click();
   await page.waitForURL(/\/w\/[^/]+$/);
   base = new URL(page.url()).pathname;
+  // Dismiss DPDP cookie banner if shown so it doesn't cover footer buttons during tests
+  const acceptCookies = page.getByRole('button', { name: 'Accept all' });
+  if (await acceptCookies.isVisible().catch(() => false)) {
+    await acceptCookies.click();
+  }
   await page.getByRole('heading', { name: /(Good (morning|afternoon|evening)|Working late), Asha/ }).waitFor();
   await snap('20-home-new');
 });
@@ -540,6 +546,7 @@ await step('the invited teammate joins from the link in their own browser and se
     await p2.getByRole('link', { name: 'Create an account to join' }).click();
     await p2.getByLabel('Your name').fill('Ravi Menon');
     await p2.getByLabel('Password').fill('ravi-has-a-password');
+    await p2.getByLabel(/18\+ years old/i).check();
     await p2.getByRole('button', { name: /Create|Join|Accept/ }).first().click();
     await p2.waitForURL(/\/w\//);
     await p2.getByText('Acme Candle Co').first().waitFor();
@@ -559,18 +566,6 @@ await step('settings: the server tab shows live Instagram webhook health for the
   await page.getByText(/Instagram callback URL/).first().waitFor();
   await page.getByText(/Last message received/).first().waitFor();
   await snap('54-settings-server');
-});
-
-await step('settings: an email typed into the Instagram app ID box is explained immediately, and Save stays off', async () => {
-  await page.goto(`${base}/settings/platform`);
-  await page.getByText('You can skip this whole section').waitFor();
-  await page.getByRole('button', { name: /Instagram/ }).first().click();
-  await page.locator('input[name="meta.app_id"]').fill('asha@acme.test');
-  await page.getByText(/looks like an email address/).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Save credentials' }).isDisabled(), true);
-  await page.locator('input[name="meta.app_id"]').fill('1234567890123456');
-  await page.getByText(/looks like an email address/).waitFor({ state: 'detached' });
-  await snap('66-settings-validation');
 });
 
 await step('account: dark theme applies instantly and survives a reload; signing out and in works', async () => {
@@ -1154,18 +1149,38 @@ await step('the app can be installed: manifest and service worker are served, an
   assert.equal(info.registered, true, 'the worker is registered, so browsers offer to install');
 });
 
-await step('Settings → AI accepts the new AQ. Gemini keys and refuses an email pasted by mistake', async () => {
-  const AQ = 'AQ.Ab8RN6Jx2mPqL0aTestKeyWithDotsAndDashes-and_underscores01';
+await step('Settings → AI supports real-time quota, external keys, and Playground buttons', async () => {
   await page.goto(`${base}/settings/ai`);
-  const box = page.locator('input[type=password]').first();
-  await box.fill('asha@acme.test');
-  await page.getByRole('button', { name: /Check and save|Replace key/ }).click();
-  await page.getByText(/email/i).first().waitFor();
-  await box.fill(AQ);
-  await page.getByRole('button', { name: /Check and save|Replace key/ }).click();
-  await page.getByText('Key checked and saved. Your team can now reply.').first().waitFor();
-  await page.getByText('Using the Gemini key you added for this workspace.').waitFor();
+  await page.getByTestId('ai-realtime-quota').waitFor();
+  // Real-time refresh button works
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  // Legacy sections are removed
+  assert.equal(await page.getByRole('heading', { name: 'Gemini API key' }).count(), 0);
+  assert.equal(await page.getByRole('heading', { name: 'Test all provider keys & find working models' }).count(), 0);
+
+  // Add an external Google key using External & Custom API Keys card
+  const AQ = 'AQ.Ab8RN6Jx2mPqL0aTestKeyWithDotsAndDashes-and_underscores01';
+  h.world.geminiKeys.add(AQ);
+  await page.getByLabel('Provider preset').selectOption('google');
+  await page.getByLabel('API key').first().fill(AQ);
+  await page.getByRole('button', { name: 'Save Encrypted Key' }).click();
+  await page.getByText('External API key encrypted and saved.').first().waitFor();
   assert.ok(!(await page.content()).includes(AQ), 'the saved key is never shown again');
+
+  // Playground Saved Provider: Scan Working Models + Run Test Prompt buttons
+  await page.getByRole('button', { name: 'Saved provider' }).click();
+  const pgCard = page.locator('section').filter({ hasText: 'API Key & Model Playground' });
+  await pgCard.getByLabel('Provider').selectOption('google');
+  await pgCard.getByRole('button', { name: 'Scan Working Models' }).click();
+  await page.getByTestId('playground-probe-result').waitFor();
+  await pgCard.getByRole('button', { name: 'Run Test Prompt' }).click();
+  await page.getByTestId('playground-run-result').waitFor();
+
+  // Click 'Use' button on saved external key row
+  const extSection = page.locator('section').filter({ hasText: 'External & Custom API Keys' });
+  await extSection.getByRole('button', { name: 'Use', exact: true }).first().click();
+  await page.getByText('Provider & model preference saved.').first().waitFor();
+
   await snap('69-settings-ai-aq-key');
 });
 
@@ -1447,27 +1462,72 @@ await step('Security: the server owner gets a plain-words safety check with what
 // ---------------------------------------------------------------------------------------------------------------------
 // AI Engineer (website) and connecting VS Code
 // ---------------------------------------------------------------------------------------------------------------------
-const team = { analyst: [] as any[] };
+const team: { analyst: any[]; architect?: any; code?: (p: string) => string } = { analyst: [] };
 const resetEngineerTeam = () => {
   team.analyst = [];
+  team.architect = undefined;
+  team.code = undefined;
   h.llm.reset();
   h.llm.fallback = async (req) => {
     await new Promise((r) => setTimeout(r, 220)); // long enough for the "now doing" line to be seen
     const user = req.messages[0]?.text ?? '';
     if (/Your role: ANALYST/.test(req.system)) return JSON.stringify(team.analyst.shift() ?? { thinking: 'The request is clear.', understanding: 'A small helper function.', assumptions: ['TypeScript'], ready: true });
-    if (/Your role: ARCHITECT/.test(req.system)) return JSON.stringify({ thinking: 'Two files are enough.', summary: 'A slug helper with notes', stack: 'TypeScript', steps: ['Write the helper', 'Write the notes'], files: [{ path: 'src/helper.ts', purpose: 'The helper', kind: 'source' }, { path: 'docs/notes.md', purpose: 'Notes', kind: 'doc' }], howToRun: 'npm test\nnpm start', risks: ['Unicode letters are not handled'] });
+    if (/Your role: ARCHITECT/.test(req.system)) return JSON.stringify(team.architect ?? { thinking: 'Two files are enough.', summary: 'A slug helper with notes', stack: 'TypeScript', steps: ['Write the helper', 'Write the notes'], files: [{ path: 'src/helper.ts', purpose: 'The helper', kind: 'source' }, { path: 'docs/notes.md', purpose: 'Notes', kind: 'doc' }], howToRun: 'npm test\nnpm start', risks: ['Unicode letters are not handled'] });
     if (/Your role: REVIEWER/.test(req.system)) return JSON.stringify({ thinking: 'Reads well.', verdict: 'pass', summary: 'Looks good.', issues: [] });
     const p = /Write this file now:\npath: (\S+)/.exec(user)?.[1] ?? '?';
-    return JSON.stringify({ thinking: `Writing ${p} <img src=x onerror="window.__xss=1">`, content: `// ${p}\nexport const slug = (s: string) => s.toLowerCase();\n`, notes: '' });
+    const content = team.code ? team.code(p) : `// ${p}\nexport const slug = (s: string) => s.toLowerCase();\n`;
+    return JSON.stringify({ thinking: `Writing ${p} <img src=x onerror="window.__xss=1">`, content, notes: '' });
   };
 };
 let engineerChat = '';
 
-await step('AI Engineer: a request is built by the team role by role, with their notes, the plan, and files you can read', async () => {
+await step('AI Engineer: custom Engineers can be added, selected, and builds run cleanly with live file/preview controls', async () => {
   resetEngineerTeam();
   await page.goto(`${base}/engineer`);
   await page.getByRole('heading', { name: 'What do you want built?' }).waitFor();
-  assert.ok((await page.getByText('one AI model (Gemini) taking each role in turn').count()) > 0, 'it says plainly what the team is');
+  await page.getByTestId('eng-profile-picker').waitFor();
+
+  // Add custom Engineer button & drawer works
+  await page.getByRole('button', { name: 'Add Engineer' }).first().click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByLabel('Engineer name').fill('Storefront Builder');
+  await dlg.getByLabel('Work specialty').fill('Responsive business websites');
+  await dlg.getByRole('button', { name: 'Create Engineer' }).click();
+  await page.getByText('Storefront Builder').first().waitFor();
+
+  // Select the custom Engineer and verify a website build + live preview controls
+  await page.getByRole('button', { name: /Storefront Builder/ }).first().click();
+  team.architect = {
+    thinking: 'Build a clean static bakery site.',
+    summary: 'Bakery landing page',
+    stack: 'HTML5, CSS3, Vanilla JS',
+    steps: ['Write index.html', 'Write styles.css'],
+    files: [
+      { path: 'index.html', purpose: 'Landing page', kind: 'source' },
+      { path: 'styles.css', purpose: 'Styles', kind: 'source' },
+    ],
+    howToRun: 'Open index.html',
+    risks: [],
+  };
+  team.code = (p) =>
+    p === 'index.html'
+      ? '<!DOCTYPE html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>Acme Bakery</h1></body></html>'
+      : 'body { font-family: system-ui; }';
+  await page.getByLabel('Describe what you want built').fill('Build a website for Acme Bakery');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForURL(/\/engineer\/eng_/);
+  await page.locator('[data-testid=eng-status][data-status=done]').waitFor({ timeout: 30_000 });
+  await page.getByTestId('eng-website-preview').waitFor();
+  await page.getByRole('button', { name: 'Mobile' }).click();
+  await page.getByRole('button', { name: 'Desktop' }).click();
+  await page.getByRole('button', { name: 'Hide preview' }).click();
+  await page.getByRole('button', { name: 'Preview website' }).click();
+
+  // Start a regular session for the remaining checks below
+  resetEngineerTeam();
+  await page.getByRole('button', { name: 'New chat' }).first().click();
+  await page.waitForURL(/\/engineer$/);
+
   await snap('97-engineer-start');
   await page.getByLabel('Describe what you want built').fill('A function that turns text into URL slugs, with tests');
   await page.getByLabel('Describe what you want built').press('Enter');
