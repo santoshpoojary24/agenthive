@@ -1300,9 +1300,14 @@ export class LlmGateway {
           this.markModelWorking('google', item.modelOverride || res.model);
           break;
         } catch (error) {
-          lastError = error;
-          if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
-          if (error.kind === 'auth') this.providers.clear();
+          if (error instanceof AppError) throw error;
+          const llmErr =
+            error instanceof LlmError
+              ? error
+              : new LlmError(`AI provider ${item.config.name} error: ${this.safeError(error, item.config.apiKey)}`, 'unavailable');
+          lastError = llmErr;
+          if (llmErr.kind === 'blocked' || llmErr.kind === 'not_configured') throw llmErr;
+          if (llmErr.kind === 'auth') this.providers.clear();
         }
         continue;
       }
@@ -1316,9 +1321,14 @@ export class LlmGateway {
           if (res.model && res.model !== model) this.markModelWorking(item.id, res.model);
           break;
         } catch (error) {
-          lastError = error;
-          if (!(error instanceof LlmError) || error.kind === 'blocked' || error.kind === 'not_configured') throw error;
-          if (error.kind === 'bad_request' || error.kind === 'empty') {
+          if (error instanceof AppError) throw error;
+          const llmErr =
+            error instanceof LlmError
+              ? error
+              : new LlmError(`AI provider ${item.config.name} error: ${this.safeError(error, item.config.apiKey)}`, 'unavailable');
+          lastError = llmErr;
+          if (llmErr.kind === 'blocked' || llmErr.kind === 'not_configured') throw llmErr;
+          if (llmErr.kind === 'bad_request' || llmErr.kind === 'empty') {
             this.coolModel(item.id, model);
             continue; // try another working model on this same API key
           }

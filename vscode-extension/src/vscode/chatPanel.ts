@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { ApiError } from '../core/api.ts';
-import { applyItems, planApply, type PlanItem } from '../core/apply.ts';
+import { applyItems, defaultProjectFolder, planApply, type PlanItem } from '../core/apply.ts';
+import { cleanRelPath, resolveInside } from '../core/paths.ts';
 import { ChatController } from '../core/chat.ts';
 import { buildContext, gitignoreMatcher } from '../core/context.ts';
 import { parseFromWebview, type ToWebview } from '../core/protocol.ts';
@@ -289,15 +290,55 @@ export class ChatPanel {
     const all = await this.files();
     const chosen = which === 'all' ? all : all.filter((f) => which.includes(f.path));
     if (!chosen.length) return this.toast('error', 'There are no files to apply.');
-    const plan = planApply(root, chosen);
-    const refused = plan.filter((p) => p.action === 'refused');
-    const todo = plan.filter((p) => p.action === 'create' || p.action === 'update');
-    if (!todo.length) return this.toast('info', refused.length ? `Nothing applied: ${refused.map((r) => `${r.path} (${r.reason})`).join('; ')}` : 'Those files are already in your project exactly as proposed.');
+    const initialPlan = planApply(root, chosen);
+    const refused = initialPlan.filter((p) => p.action === 'refused');
+    const previewTodo = initialPlan.filter((p) => p.action === 'create' || p.action === 'update');
+    if (!previewTodo.length && which !== 'all') {
+      return this.toast('info', refused.length ? `Nothing applied: ${refused.map((r) => `${r.path} (${r.reason})`).join('; ')}` : 'Those files are already in your project exactly as proposed.');
+    }
 
-    const lines = todo.map((p) => `${p.action === 'create' ? '＋ new   ' : '✎ replace'}  ${p.path}`);
+    const displayList = previewTodo.length ? previewTodo : initialPlan.filter((p) => p.action !== 'refused');
+    if (!displayList.length) {
+      return this.toast('info', refused.length ? `Nothing applied: ${refused.map((r) => `${r.path} (${r.reason})`).join('; ')}` : 'There are no valid files to apply.');
+    }
+    const lines = displayList.map((p) => `${p.action === 'create' ? '＋ new   ' : p.action === 'same' ? '＝ same  ' : '✎ replace'}  ${p.path}`);
     const detail = `${lines.join('\n')}${refused.length ? `\n\nSkipped for safety:\n${refused.map((r) => `${r.path}: ${r.reason}`).join('\n')}` : ''}\n\nFolder: ${root}\n\nNothing will be run. Use “Review changes” first if you want to see the differences.`;
-    const ok = await vscode.window.showWarningMessage(`Write ${todo.length} file${todo.length === 1 ? '' : 's'} into your project?`, { modal: true, detail }, 'Write files');
-    if (ok !== 'Write files') return;
+    const ok = await vscode.window.showWarningMessage(
+      `Write ${displayList.length} file${displayList.length === 1 ? '' : 's'} into your project?`,
+      { modal: true, detail },
+      ...(previewTodo.length ? ['Write files'] : []),
+      ...(which === 'all' ? ['Write into subfolder…'] : []),
+    );
+    if (!ok) return;
+
+    let targetRoot = root;
+    let folderNote = '';
+    if (ok === 'Write into subfolder…') {
+      const suggestion = defaultProjectFolder(this.controller.view.title);
+      const pickedName = await vscode.window.showInputBox({
+        title: 'Choose or create a project subfolder',
+        prompt: 'All generated files and subfolders will be organized inside this folder.',
+        value: suggestion,
+      });
+      if (!pickedName) return;
+      const checked = cleanRelPath(pickedName.trim());
+      if (!checked.ok) return fail(`Invalid folder name: ${checked.reason}`);
+      const resolvedDir = resolveInside(root, checked.rel);
+      if (!resolvedDir.ok) return fail(`Invalid folder location: ${resolvedDir.reason}`);
+      try {
+        fs.mkdirSync(resolvedDir.abs, { recursive: true });
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : 'Could not create the project subfolder.');
+      }
+      targetRoot = resolvedDir.abs;
+      folderNote = ` into ${checked.rel}/`;
+    }
+
+    const plan = targetRoot === root ? initialPlan : planApply(targetRoot, chosen);
+    const todo = plan.filter((p) => p.action === 'create' || p.action === 'update');
+    if (!todo.length) {
+      return this.toast('info', 'Those files are already in your project folder exactly as proposed.');
+    }
 
     // Never silently replace something that has unsaved edits in an open editor.
     const dirty = todo.filter((p: PlanItem) => vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath === p.abs));
@@ -307,12 +348,12 @@ export class ChatPanel {
       if (!again) return;
       if (again === 'Skip those files') skip = new Set(dirty.map((d) => d.path));
     }
-    const res = applyItems(root, todo.filter((p) => !skip.has(p.path)));
+    const res = applyItems(targetRoot, todo.filter((p) => !skip.has(p.path)));
     if (res.written.length) {
-      const first = todo.find((p) => p.path === res.written[0]);
-      if (first) void vscode.window.showTextDocument(vscode.Uri.file(first.abs), { preview: false });
+      const entry = todo.find((p) => p.path === 'index.html' && res.written.includes(p.path)) ?? todo.find((p) => p.path === res.written[0]);
+      if (entry) void vscode.window.showTextDocument(vscode.Uri.file(entry.abs), { preview: false });
     }
-    const parts = [`${res.written.length} file${res.written.length === 1 ? '' : 's'} written. Nothing was run.`];
+    const parts = [`${res.written.length} file${res.written.length === 1 ? '' : 's'} written${folderNote}. Nothing was run.`];
     if (skip.size) parts.push(`${skip.size} skipped (unsaved changes).`);
     if (res.failed.length) parts.push(`Could not write: ${res.failed.map((f) => `${f.path} (${f.reason})`).join('; ')}`);
     (res.failed.length ? fail : say)(parts.join(' '));

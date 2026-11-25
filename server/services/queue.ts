@@ -10,7 +10,13 @@ export type JobHandler = (payload: any, job: { id: string; attempts: number; wor
 export function isRetryable(e: unknown): boolean {
   if (e instanceof LlmError) return e.retryable;
   if (e instanceof UpstreamError) return e.status === 0 || e.status === 429 || e.status >= 500;
-  if (e instanceof AppError) return /rate_limited$/.test(e.code) || e.status === 503 && e.code === 'unavailable';
+  if (e instanceof AppError) return /rate_limited$/.test(e.code) || (e.status === 503 && e.code === 'unavailable');
+  if (e instanceof Error) {
+    const msg = e.message;
+    if (/SQLITE_BUSY|database is locked|Timed out waiting for Supabase PostgreSQL|Connection terminated|socket closed|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+      return true;
+    }
+  }
   return false;
 }
 

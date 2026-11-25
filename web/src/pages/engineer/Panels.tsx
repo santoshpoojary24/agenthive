@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { Download, Eye, EyeOff, FileCode2, Monitor, Send, Smartphone } from 'lucide-react';
 import { activeRole, answersToSend, buildWebsitePreviewHtml, downloadName, ROLES, sizeLabel, type EngFile, type EngFileMeta, type EngQuestion, type EngStage, type EngStatus } from '../../lib/engineer';
 import { Button, CopyButton, Input, Notice, Spinner } from '../../ui/kit';
+import { useToast } from '../../ui/toast';
 import { ROLE_COLOR } from './Blocks';
 
 /** The five roles, with the one that is working lit up. */
@@ -94,24 +95,83 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-/** The files the team wrote. Open one to read the code; copy, download, or preview websites safely. */
-export function FilesPanel({ meta, files, loading, open, onOpen, howToRun }: { meta: EngFileMeta[]; files: EngFile[] | undefined; loading: boolean; open: string | null; onOpen: (path: string | null) => void; howToRun?: string }) {
+/** The files the team wrote. Open one to read the code; copy, download ZIP, or preview websites safely. */
+export function FilesPanel({
+  meta,
+  files,
+  loading,
+  open,
+  onOpen,
+  howToRun,
+  zipUrl,
+}: {
+  meta: EngFileMeta[];
+  files: EngFile[] | undefined;
+  loading: boolean;
+  open: string | null;
+  onOpen: (path: string | null) => void;
+  howToRun?: string;
+  zipUrl?: string;
+}) {
+  const toast = useToast();
   const byPath = new Map((files ?? []).map((f) => [f.path, f]));
   const list = meta.length ? meta : (files ?? []);
-  const preview = useMemo(() => buildWebsitePreviewHtml(files ?? []), [files]);
+  const [previewEntry, setPreviewEntry] = useState<string | undefined>(undefined);
+  const preview = useMemo(() => buildWebsitePreviewHtml(files ?? [], previewEntry), [files, previewEntry]);
   const [showPreview, setShowPreview] = useState(true);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [zipping, setZipping] = useState(false);
   if (!list.length) return null;
   const all = (files ?? []).map((f) => `// ===== ${f.path} =====\n${f.content}`).join('\n\n');
+
+  async function downloadZip() {
+    if (!zipUrl || zipping) return;
+    setZipping(true);
+    try {
+      const res = await fetch(zipUrl, { credentials: 'same-origin' });
+      if (!res.ok) {
+        let msg = `Could not create ZIP archive (${res.status}).`;
+        try {
+          const j = await res.json();
+          if (j?.error?.message) msg = j.error.message;
+        } catch {
+          /* ignore non-JSON body */
+        }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('content-disposition') ?? '';
+      const match = /filename="([^"]+)"/i.exec(disp);
+      const filename = match?.[1] || 'agenthive-project.zip';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Failed to download ZIP archive.', 'error');
+    } finally {
+      setZipping(false);
+    }
+  }
+
   return (
     <section className="rounded-xl border border-line bg-panel" aria-label="Files" data-testid="eng-files">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <FileCode2 size={16} className="text-brand" aria-hidden />
         <h3 className="text-sm font-semibold">Files ({list.length})</h3>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {zipUrl && (
+            <Button size="sm" variant="primary" icon={<Download size={14} />} loading={zipping} onClick={() => void downloadZip()} data-testid="eng-download-zip">
+              Download ZIP
+            </Button>
+          )}
           {preview && (
             <>
-              <Button size="sm" variant={showPreview ? 'primary' : 'secondary'} icon={showPreview ? <EyeOff size={14} /> : <Eye size={14} />} onClick={() => setShowPreview((v) => !v)}>
+              <Button size="sm" variant={showPreview ? 'secondary' : 'secondary'} icon={showPreview ? <EyeOff size={14} /> : <Eye size={14} />} onClick={() => setShowPreview((v) => !v)}>
                 {showPreview ? 'Hide preview' : 'Preview website'}
               </Button>
               <Button size="sm" icon={<Download size={14} />} onClick={() => download('website-bundle.html', preview.html)}>
@@ -125,9 +185,25 @@ export function FilesPanel({ meta, files, loading, open, onOpen, howToRun }: { m
       {preview && showPreview && (
         <div className="border-b border-line bg-panel2/50 p-3" data-testid="eng-website-preview">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-            <span>
-              Live Website Preview (<code className="font-mono">{preview.entryPath}</code>) · Sandbox isolated
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                Live Website Preview (<code className="font-mono">{preview.entryPath}</code>) · Sandbox isolated
+              </span>
+              {preview.htmlPaths.length > 1 && (
+                <select
+                  aria-label="Preview HTML page"
+                  value={preview.entryPath}
+                  onChange={(e) => setPreviewEntry(e.target.value)}
+                  className="rounded border border-line bg-panel px-2 py-0.5 text-xs text-ink"
+                >
+                  {preview.htmlPaths.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"

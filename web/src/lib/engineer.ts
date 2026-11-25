@@ -204,14 +204,19 @@ export const normalizeCode = (raw: string | null | undefined): string | null => 
  * Bundles the session's generated HTML, CSS, and JS files into a standalone HTML document
  * so static websites can be previewed safely inside a sandboxed iframe.
  */
-export function buildWebsitePreviewHtml(files: Pick<EngFile, 'path' | 'content'>[]): { entryPath: string; html: string } | null {
+export function buildWebsitePreviewHtml(
+  files: Pick<EngFile, 'path' | 'content'>[],
+  preferredEntryPath?: string,
+): { entryPath: string; html: string; htmlPaths: string[] } | null {
   if (!files.length) return null;
   const norm = (p: string) => p.replace(/^\.?\//, '').replace(/\\/g, '/').toLowerCase();
   const byNorm = new Map(files.map((f) => [norm(f.path), f]));
+  const htmlFiles = files.filter((f) => /\.html?$/i.test(f.path));
   const entry =
+    (preferredEntryPath ? byNorm.get(norm(preferredEntryPath)) : undefined) ??
     byNorm.get('index.html') ??
     byNorm.get('public/index.html') ??
-    files.find((f) => /\.html?$/i.test(f.path));
+    htmlFiles[0];
   if (!entry) return null;
 
   const entryDir = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/') + 1) : '';
@@ -261,5 +266,5 @@ export function buildWebsitePreviewHtml(files: Pick<EngFile, 'path' | 'content'>
     html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${block}\n</body>`) : `${html}\n${block}`;
   }
 
-  return { entryPath: entry.path, html };
+  return { entryPath: entry.path, html, htmlPaths: htmlFiles.map((f) => f.path) };
 }

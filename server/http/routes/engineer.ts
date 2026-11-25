@@ -80,6 +80,14 @@ export function engineerRoutes(svc: Services, mw: ReturnType<typeof createAuthMi
 
   r.get('/engineer/sessions/:id/files', member, (req, res) => res.json({ files: svc.engineer.files(req.ws!.id, String(req.params.id)) }));
 
+  r.get('/engineer/sessions/:id/zip', member, (req, res) => {
+    const { filename, buffer } = svc.engineer.zip(req.ws!.id, String(req.params.id));
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buffer);
+  });
+
   r.post('/engineer/sessions/:id/answers', member, costly, (req, res) => res.json({ session: svc.engineer.answer(req.ws!.id, String(req.params.id), actor(req), parse(Answers, req.body).answers) }));
   r.post('/engineer/sessions/:id/messages', member, costly, (req, res) => res.json({ session: svc.engineer.message(req.ws!.id, String(req.params.id), actor(req), parse(Message, req.body).text) }));
   r.post('/engineer/sessions/:id/retry', member, costly, (req, res) => res.json({ session: svc.engineer.retry(req.ws!.id, String(req.params.id), actor(req)) }));

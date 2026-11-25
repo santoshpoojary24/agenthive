@@ -15,7 +15,7 @@ const TONE = { running: 'brand', awaiting_answer: 'signal', done: 'ok', failed: 
 
 /** One chat with the AI Engineer: what each role said and decided, questions to answer, the files, and a box for what to do next. */
 export function Thread({ sid }: { sid: string }) {
-  const { api, can } = useWs();
+  const { wid, api, can } = useWs();
   const toast = useToast();
   const t = useThread(sid);
   const invalidate = useInvalidate();
@@ -143,7 +143,15 @@ export function Thread({ sid }: { sid: string }) {
           )}
           {s.status === 'cancelled' && <Notice tone="info">You stopped this build. Files written so far are kept. You can ask for the next step below.</Notice>}
 
-          <FilesPanel meta={t.files} files={filesQ.data?.files} loading={filesQ.isFetching} open={openFile} onOpen={setOpenFile} howToRun={s.status === 'done' ? howToRun : undefined} />
+          <FilesPanel
+            meta={t.files}
+            files={filesQ.data?.files}
+            loading={filesQ.isFetching}
+            open={openFile}
+            onOpen={setOpenFile}
+            howToRun={s.status === 'done' ? howToRun : undefined}
+            zipUrl={`/api/w/${wid}/engineer/sessions/${sid}/zip`}
+          />
           {filesTouched(t.events).length > t.files.length && <p className="text-xs text-faint">Some files were replaced by newer versions.</p>}
         </div>
       </div>

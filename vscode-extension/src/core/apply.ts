@@ -1,6 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveInside } from './paths.ts';
+import { cleanRelPath, resolveInside } from './paths.ts';
+
+/** Turns a session title into a safe single-level project subfolder name. */
+export function defaultProjectFolder(title: string | null | undefined, fallback = 'agenthive-project'): string {
+  const slug = String(title ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const checked = cleanRelPath(slug);
+  return checked.ok ? checked.rel : fallback;
+}
 
 export interface PlanItem {
   path: string;

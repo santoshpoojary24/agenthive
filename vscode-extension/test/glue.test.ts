@@ -280,6 +280,15 @@ describe('the chat tab', () => {
       assert.match(fake.messages.at(-1)!.text, /Nothing was run/);
       assert.ok(fake.opened.some((o) => o.endsWith(path.join('src', 'helper.ts'))), 'the first written file was opened');
 
+      // apply into a chosen project subfolder preserves nested folder structure
+      fake.messages = [];
+      fake.answers = ['Write into subfolder…'];
+      fake.input = 'my-shop-site';
+      await send({ type: 'apply', paths: 'all' });
+      await until(() => fake.messages.some((m) => /written into my-shop-site\//.test(m.text)), 'the subfolder write to finish');
+      assert.match(fs.readFileSync(path.join(root, 'my-shop-site', 'src', 'helper.ts'), 'utf8'), /export const x = 1/);
+      assert.match(fs.readFileSync(path.join(root, 'my-shop-site', 'docs', 'notes.md'), 'utf8'), /# docs\/notes\.md|\/\/ docs\/notes\.md/);
+
       // terminal: typed but never run; copy works
       await send({ type: 'terminal', command: 'npm test' });
       await until(() => fake.terminals.length > 0, 'the terminal');

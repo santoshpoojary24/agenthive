@@ -546,4 +546,90 @@ describe('website building recovery and custom Engineer profiles', () => {
     const keptSession = await detail(sessRes.body.session.id);
     assert.equal(keptSession.session.profileName, 'Clinic Website Studio');
   });
+
+  it('builds a login + shopping website with folders, handles unexpected provider errors safely, and exports a downloadable ZIP archive', async () => {
+    resetTeam();
+    team.analyst = [
+      {
+        thinking: 'Clear login and storefront request.',
+        understanding: 'Responsive storefront with login/signup modal, catalog, search, and persistent cart.',
+        ready: true,
+        assumptions: ['Client-side localStorage authentication and cart state'],
+      },
+    ];
+    team.architect = [
+      {
+        thinking: 'Organized static storefront structure.',
+        summary: 'ShopHive login page & e-commerce storefront',
+        stack: 'HTML5, CSS3, Vanilla JS',
+        steps: ['Create index.html', 'Add styles/main.css', 'Add scripts/app.js'],
+        files: [
+          { path: 'index.html', purpose: 'Main login and shopping page', kind: 'source' },
+          { path: 'styles/main.css', purpose: 'Responsive layout styles', kind: 'source' },
+          { path: 'scripts/app.js', purpose: 'Auth and cart interactions', kind: 'source' },
+        ],
+        howToRun: 'Open index.html in your browser',
+        risks: [],
+      },
+    ];
+    team.code = (p) => {
+      if (p === 'index.html') {
+        return '<!doctype html><html><head><link rel="stylesheet" href="styles/main.css"></head><body><section id="login">Sign In</section><main id="shop">Products</main><script src="scripts/app.js"></script></body></html>';
+      }
+      if (p === 'styles/main.css') return 'body { font-family: system-ui, sans-serif; margin: 0; }';
+      return 'console.log("login + shop ready");';
+    };
+
+    // Simulate a plain Error (non-LlmError) thrown once on first Developer call; LlmGateway should convert it cleanly and retry without crashing the build.
+    const inner = h.llm.fallback;
+    let injectedCrash = false;
+    h.llm.fallback = async (req, n) => {
+      if (/Your role: DEVELOPER/.test(req.system) && !injectedCrash) {
+        injectedCrash = true;
+        throw new TypeError('Transient SDK socket reset');
+      }
+      return inner(req, n);
+    };
+
+    const id = await start('Build a login page with shopping website');
+    const done = await waitStatus(id, 'done', 25_000);
+    assert.equal(done.session.status, 'done');
+    assert.equal(injectedCrash, true);
+
+    const built = await files(id);
+    assert.deepEqual(
+      built.map((f: any) => f.path).sort(),
+      ['index.html', 'scripts/app.js', 'styles/main.css'],
+    );
+
+    // Trigger an update (ON CONFLICT DO UPDATE path) to confirm version increments cleanly
+    team.architect = [
+      {
+        thinking: 'Polish CSS.',
+        summary: 'Update styles',
+        stack: 'HTML5, CSS3',
+        steps: ['Update CSS'],
+        files: [{ path: 'styles/main.css', purpose: 'Updated theme spacing', kind: 'source' }],
+        howToRun: 'Open index.html',
+        risks: [],
+      },
+    ];
+    const upRes = await owner.client.post(`${base(owner.wid)}/${id}/messages`, { text: 'Refine spacing in styles/main.css' });
+    assert.equal(upRes.status, 200);
+    await waitStatus(id, 'done', 25_000);
+    assert.equal((await files(id)).find((f: any) => f.path === 'styles/main.css')!.version, 2);
+
+    // Download ZIP archive from authenticated route and check binary PKZIP structure & tenant isolation
+    const zipRes = await owner.client.raw('GET', `${base(owner.wid)}/${id}/zip`);
+    assert.equal(zipRes.status, 200);
+    assert.match(zipRes.headers.get('content-type') ?? '', /application\/zip/);
+    assert.match(zipRes.headers.get('content-disposition') ?? '', /\.zip"/);
+    const buf = Buffer.from(await zipRes.arrayBuffer());
+    assert.equal(buf.readUInt32LE(0), 0x04034b50, 'valid ZIP local header');
+    assert.ok(buf.includes(Buffer.from('styles/main.css')));
+    assert.ok(buf.includes(Buffer.from('scripts/app.js')));
+
+    const outsiderZip = await stranger.client.raw('GET', `${base(owner.wid)}/${id}/zip`);
+    assert.equal(outsiderZip.status, 404);
+  });
 });

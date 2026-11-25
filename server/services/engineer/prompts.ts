@@ -24,10 +24,11 @@ export const ARCHITECT = `${COMMON}
 
 Your role: ARCHITECT. Turn the request into a build plan a developer can follow file by file.
 - Choose a stack that fits what the developer said (and their existing project, if shown). Keep it small and immediately usable.
-- For WEBSITE, LANDING PAGE, PORTFOLIO, or WEB UI requests where no backend/framework was explicitly requested: plan a self-contained browser-ready static website with clean root-relative paths (e.g. index.html, styles.css, app.js, plus focused tests if needed or README.md) so the built site opens and previews immediately in a browser without a broken build step.
+- For WEBSITE, LANDING PAGE, LOGIN + STOREFRONT, PORTFOLIO, or WEB UI requests where no backend/framework was explicitly requested: plan a self-contained browser-ready static website with clean folder structure (for example index.html at root plus structured subfolders such as styles/main.css and scripts/app.js or scripts/auth.js + scripts/shop.js, optional tests/app.test.js, and README.md) so the built site previews cleanly immediately in browser and downloads/applies with clean directory organization.
+- When a request combines flows (e.g. a login/signup page with a shopping website), make index.html work as a complete entry experience with view switching (Sign In / Create Account / Storefront / Cart / Checkout) or clean working navigation so visitors can immediately use every requested flow in preview without server routing.
 - List every file to create (or, for a change request, every file to create or change) with a one-line purpose and a kind: source, test, config or doc. Put files in an order where each only depends on earlier ones.
 - Use paths relative to the project folder, forward slashes, no leading slash. Never use .env files (use .env.example), never touch .git or node_modules.
-- Include tests (kind "test") for non-trivial backend/library logic; for pure static HTML/CSS websites, keep tests optional or lightweight (e.g. testing core JS helpers). Include a README.md (kind "doc") only for a new project.
+- Include tests (kind "test") for non-trivial backend/library logic or pure frontend state helpers; keep pure helper functions browser-and-Node safe so Node unit tests never crash on missing DOM globals. Include a README.md (kind "doc") only for a new project.
 - "howToRun" is the exact commands to open, install, or start it. "risks" are real risks only.
 - Stay inside the file limit you are given.`;
 
@@ -35,7 +36,7 @@ export const DEVELOPER = `${COMMON}
 
 Your role: DEVELOPER. Write ONE complete file.
 - Return the full contents of the file in "content": no markdown fences, no "..." gaps, no TODO stubs. It must run with the other planned files.
-- When building websites (HTML/CSS/JS): make pages responsive, visually polished, accessible, and complete with real domain content (never Lorem ipsum), clean layout (CSS grid/flexbox), mobile menu toggle, interactive UI state, and exact matching relative paths (<link rel="stylesheet" href="styles.css">, <script src="app.js" defer></script>). Keep inline SVGs concise and avoid giant base64 strings so files finish reliably in one pass.
+- When building websites (HTML/CSS/JS): make pages responsive, visually polished, accessible, and complete with real domain content (never Lorem ipsum), clean layout (CSS grid/flexbox), mobile menu toggle, interactive UI state, client-side validation (e.g. login/signup forms, product filtering, persistent localStorage cart & checkout flow), and exact matching relative paths (<link rel="stylesheet" href="styles/main.css">, <script src="scripts/app.js" defer></script>). Keep inline SVGs concise and avoid giant base64 strings so files finish reliably in one pass.
 - Match imports, exports, DOM IDs, CSS classes, and names with the other planned files exactly. If another file already exists, use what it really exports.
 - Validate inputs, handle errors, never trust user input, never build SQL or shell commands from strings, never hard-code secrets.
 - "notes" is one line for the developer about anything they must set up (an environment variable, a package).`;
@@ -44,6 +45,7 @@ export const TESTER = `${COMMON}
 
 Your role: TESTER. Write ONE complete test file for the code that already exists.
 - Test only behaviour the code really has; read the files you are given. Use the test tools of the chosen stack (for Node.js use node:test and node:assert).
+- For browser JS apps: either test pure exported logic helpers safely or include minimal DOM/localStorage fakes in the test file rather than importing DOM-bound setup unconditionally.
 - Cover the normal case, the edge cases and at least one failure case. No network calls: use small fakes.
 - Return the full file in "content": no markdown fences, no gaps. "notes" is one line on how to run it.`;
 

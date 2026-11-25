@@ -2,8 +2,9 @@ import { EventEmitter } from 'node:events';
 import { type Db, nowIso, parseJson, toJson } from '../../db/index.ts';
 import { newId } from '../../lib/crypto.ts';
 import { AppError, badRequest, conflict, forbidden, notFound, tooMany } from '../../lib/errors.ts';
-import type { Logger } from '../../lib/logger.ts';
+import { redactString, type Logger } from '../../lib/logger.ts';
 import { parseJsonLoose, untrusted } from '../../lib/rows.ts';
+import { buildZipArchive, safeZipSlug } from '../../lib/zip.ts';
 import type { AuditService } from '../audit.ts';
 import type { LlmGateway } from '../llm/index.ts';
 import { LlmError, type Tier } from '../llm/types.ts';
@@ -521,6 +522,18 @@ export class EngineerService {
     return this.fileRows(id).map((f) => ({ ...this.fileMeta(f), content: f.content }));
   }
 
+  zip(workspaceId: string, id: string): { filename: string; buffer: Buffer } {
+    const s = this.mustRow(workspaceId, id);
+    const files = this.fileRows(id);
+    if (!files.length) throw badRequest('No files have been generated in this chat yet.');
+    const slug = safeZipSlug(s.title, 'agenthive-project');
+    const buffer = buildZipArchive(
+      files.map((f) => ({ path: f.path, content: f.content })),
+      slug,
+    );
+    return { filename: `${slug}.zip`, buffer };
+  }
+
   /** Events after `after`. With `waitSec`, holds the request open until something new happens (long polling). */
   async events(workspaceId: string, id: string, after: number, waitSec: number) {
     this.mustRow(workspaceId, id);
@@ -556,9 +569,17 @@ export class EngineerService {
         this.say(s, 'System', 'status', `${e instanceof LlmError ? e.message : 'The AI service is busy.'} Trying again shortly (${job.attempts} of ${STEP_ATTEMPTS}).`);
         throw e;
       }
-      this.log.warn('engineer step failed', { session: s.id, stage: s.stage, error: e instanceof Error ? e.message : String(e) });
+      const safeErr = redactString(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim();
+      this.log.warn('engineer step failed', { session: s.id, stage: s.stage, error: safeErr });
       const known = e instanceof LlmError || e instanceof AppError;
-      this.fail(s, known ? (e as Error).message : 'Something went wrong while building. Press Retry to continue from here.');
+      this.fail(
+        s,
+        known
+          ? (e as Error).message
+          : safeErr
+            ? `Build stopped during ${s.stage}: ${safeErr.slice(0, 180)}. Press Retry to continue from here.`
+            : 'Something went wrong while building. Press Retry to continue from here.',
+      );
     }
   }
 
@@ -764,6 +785,10 @@ export class EngineerService {
     if (s.llm_calls >= this.limits.maxLlmCalls) throw new Failure(`This chat has used its ${this.limits.maxLlmCalls} AI calls. Start a new chat for the next piece of work.`);
     let calls = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
+      const retryHint =
+        attempt === 0
+          ? user
+          : `${user}\n\nYour previous answer could not be parsed cleanly. Keep inline SVGs/boilerplate concise and respond with one valid JSON object only.`;
       const res = await this.llm.generate(
         {
           workspaceId: s.workspace_id,
@@ -773,7 +798,7 @@ export class EngineerService {
         },
         {
           system,
-          messages: [{ role: 'user', text: attempt ? `${user}\n\nYour last answer was not valid JSON. Answer again with only the JSON object.` : user }],
+          messages: [{ role: 'user', text: retryHint }],
           tier,
           json: { schema: schema as Record<string, unknown> },
           temperature: agent === 'Developer' || agent === 'Tester' ? 0.2 : 0.4,
@@ -781,6 +806,7 @@ export class EngineerService {
         },
       );
       calls++;
+      const hitLimit = /max_?tokens|length/i.test(res.finishReason ?? '');
       try {
         const j = parseJsonLoose(res.text);
         if (j && typeof j === 'object' && !Array.isArray(j)) {
@@ -794,9 +820,14 @@ export class EngineerService {
       }
       if (schema === SCHEMAS.code) {
         const recovered = this.recoverCodePayload(res.text);
-        if (recovered) return { data: recovered, calls };
+        if (recovered) {
+          const incompleteHtml = /<!doctype|<html/i.test(recovered.content) && !/<\/html>/i.test(recovered.content);
+          if (!(hitLimit && attempt === 0 && incompleteHtml)) return { data: recovered, calls };
+        }
       }
-      if (/max_?tokens|length/i.test(res.finishReason ?? '')) throw new Failure('A file was too long for the AI to finish in one answer. Ask for it to be split into smaller files.');
+      if (hitLimit && attempt === 1) {
+        throw new Failure('A file was too long for the AI to finish in one answer. Ask for it to be split into smaller files.');
+      }
     }
     throw new Failure('The AI answered in a form that could not be read, twice. Press Retry.');
   }
@@ -965,7 +996,7 @@ export class EngineerService {
       for (const f of p.files ?? []) {
         this.db.run(
           `INSERT INTO engineer_files (session_id, path, content, purpose, kind, version, created_at, updated_at) VALUES (?,?,?,?,?,1,?,?)
-           ON CONFLICT(session_id, path) DO UPDATE SET content = excluded.content, purpose = COALESCE(excluded.purpose, purpose), kind = excluded.kind, version = version + 1, updated_at = excluded.updated_at`,
+           ON CONFLICT(session_id, path) DO UPDATE SET content = excluded.content, purpose = COALESCE(excluded.purpose, engineer_files.purpose), kind = excluded.kind, version = engineer_files.version + 1, updated_at = excluded.updated_at`,
           s.id,
           f.path,
           f.content,

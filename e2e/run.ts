@@ -1518,6 +1518,11 @@ await step('AI Engineer: custom Engineers can be added, selected, and builds run
   await page.waitForURL(/\/engineer\/eng_/);
   await page.locator('[data-testid=eng-status][data-status=done]').waitFor({ timeout: 30_000 });
   await page.getByTestId('eng-website-preview').waitFor();
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('eng-download-zip').click(),
+  ]);
+  assert.match(dl.suggestedFilename(), /\.zip$/);
   await page.getByRole('button', { name: 'Mobile' }).click();
   await page.getByRole('button', { name: 'Desktop' }).click();
   await page.getByRole('button', { name: 'Hide preview' }).click();
