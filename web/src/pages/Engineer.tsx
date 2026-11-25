@@ -3,13 +3,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Code2, History, MessageSquarePlus, Plus, Terminal, Trash2 } from 'lucide-react';
+import { Code2, History, MessageSquarePlus, Pencil, Plus, Sparkles, Terminal, Trash2, UserPlus } from 'lucide-react';
 import { useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
-import { statusLabel, type EngSession } from '../lib/engineer';
-import { Button, ErrorState, IconButton, Loading, Notice } from '../ui/kit';
+import { statusLabel, type EngProfile, type EngProfileTemplate, type EngSession } from '../lib/engineer';
+import { Button, ErrorState, Field, IconButton, Input, Loading, Notice, Textarea } from '../ui/kit';
 import { Sheet, useConfirm } from '../ui/overlay';
 import { useToast } from '../ui/toast';
 import { Composer } from './assistant/Chat';
@@ -20,11 +20,12 @@ import { StaffBadge } from '../ui/badge';
 import { AiModelPicker } from '../ui/AiModelPicker';
 
 const EXAMPLES = [
-  'A TypeScript function that turns any text into a URL slug, with tests',
-  'A small Express API with a /health route and one POST route that saves notes to a JSON file',
-  'A Python script that renames the photos in a folder by the date they were taken',
+  'Build a modern responsive restaurant & cafe website with menu tabs, table reservation form, gallery, and mobile navigation',
+  'Create a sleek SaaS landing page with hero section, interactive pricing toggle, testimonials, FAQ accordion, and newsletter signup',
   'A React form for booking an appointment, with validation',
+  'A small Express API with a /health route and one POST route that saves notes to a JSON file',
 ];
+const PROFILE_COLORS = ['#0E8A6B', '#2F6FED', '#7A4FD0', '#C26A00', '#B83A5B', '#0F766E'];
 const TEAM: { role: string; does: string }[] = [
   { role: 'Analyst', does: 'Works out what you really want, and asks you when it is not clear' },
   { role: 'Architect', does: 'Plans the files and the steps' },
@@ -92,13 +93,38 @@ function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (
   );
 }
 
-function Start({ onSend, busy, aiReady }: { onSend: (t: string) => void; busy: boolean; aiReady: boolean }) {
+function Start({
+  onSend,
+  busy,
+  aiReady,
+  profiles,
+  templates,
+  selectedProfileId,
+  onSelectProfile,
+  onAddEngineer,
+  onEditEngineer,
+  onDeleteEngineer,
+}: {
+  onSend: (t: string) => void;
+  busy: boolean;
+  aiReady: boolean;
+  profiles: EngProfile[];
+  templates: EngProfileTemplate[];
+  selectedProfileId: string;
+  onSelectProfile: (id: string) => void;
+  onAddEngineer: () => void;
+  onEditEngineer: (p: EngProfile) => void;
+  onDeleteEngineer: (p: EngProfile) => void;
+}) {
   const { to } = useWs();
+  const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? templates.find((t) => t.id === selectedProfileId);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:px-6">
-      <div className="mx-auto max-w-2xl">
+      <div className="mx-auto max-w-3xl">
         <h2 className="font-display text-2xl font-semibold tracking-tight sm:text-[28px]">What do you want built?</h2>
-        <p className="mt-2 text-[15px] text-muted">Describe it in your own words. A team of AI roles plans it, writes the code and checks it. If something is unclear, they ask you before they start.</p>
+        <p className="mt-2 text-[15px] text-muted">
+          Describe your website or app in plain words, or pick a specialized AI Engineer tailored to your work. Your team plans it, writes every file, checks it, and previews static websites live.
+        </p>
         {!aiReady && (
           <Notice
             tone="signal"
@@ -110,11 +136,102 @@ function Start({ onSend, busy, aiReady }: { onSend: (t: string) => void; busy: b
               </Link>
             }
           >
-            Add your Google AI Studio key first. It is free to create.
+            Add an AI provider key in Settings → AI first.
           </Notice>
         )}
+
+        <div className="mt-6 rounded-xl border border-line bg-panel p-4" data-testid="eng-profile-picker">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">Engineers for your work</h3>
+              <p className="text-xs text-muted">
+                {activeProfile ? `Selected: ${activeProfile.name} — ${activeProfile.specialty}` : 'Select an Engineer specialist or add your own based on your work.'}
+              </p>
+            </div>
+            <Button size="sm" variant="secondary" icon={<UserPlus size={14} />} onClick={onAddEngineer}>
+              Add Engineer
+            </Button>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => onSelectProfile('')}
+              className={clsx(
+                'flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors',
+                selectedProfileId === '' ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
+              )}
+            >
+              <StaffBadge name="General" color="#0E8A6B" size={28} />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold">Default AI Team</p>
+                <p className="line-clamp-2 text-[11.5px] text-muted">Adapts automatically to websites, APIs, apps & scripts</p>
+              </div>
+            </button>
+            {profiles.map((p) => {
+              const on = selectedProfileId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className={clsx(
+                    'group relative flex items-start gap-2.5 rounded-lg border p-2.5 transition-colors',
+                    on ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
+                  )}
+                >
+                  <button type="button" onClick={() => onSelectProfile(p.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-left">
+                    <StaffBadge name={p.name} color={p.avatarColor} size={28} />
+                    <div className="min-w-0 pr-8">
+                      <p className="truncate text-xs font-semibold">
+                        {p.name} <span className="font-normal text-brand">· Custom</span>
+                      </p>
+                      <p className="line-clamp-2 text-[11.5px] text-muted">{p.specialty}</p>
+                    </div>
+                  </button>
+                  <div className="absolute right-1.5 top-1.5 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    <IconButton label={`Edit ${p.name}`} size="sm" onClick={() => onEditEngineer(p)}>
+                      <Pencil size={12} />
+                    </IconButton>
+                    <IconButton label={`Delete ${p.name}`} size="sm" onClick={() => onDeleteEngineer(p)}>
+                      <Trash2 size={12} />
+                    </IconButton>
+                  </div>
+                </div>
+              );
+            })}
+            {templates.map((t) => {
+              const on = selectedProfileId === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onSelectProfile(t.id)}
+                  className={clsx(
+                    'flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors',
+                    on ? 'border-brand bg-brand-tint/40' : 'border-line bg-panel2/40 hover:border-line2',
+                  )}
+                >
+                  <StaffBadge name={t.name} color={t.avatarColor} size={28} />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold">{t.name}</p>
+                    <p className="line-clamp-2 text-[11.5px] text-muted">{t.specialty}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="mt-5">
-          <Composer big autoFocus minLength={3} maxLength={8000} busy={busy} disabled={!aiReady} label="Describe what you want built" onSend={onSend} placeholder="For example: a function that turns text into URL slugs, with tests" />
+          <Composer
+            big
+            autoFocus
+            minLength={3}
+            maxLength={8000}
+            busy={busy}
+            disabled={!aiReady}
+            label="Describe what you want built"
+            onSend={onSend}
+            placeholder={activeProfile ? `Ask ${activeProfile.name}: e.g. build a website for…` : 'For example: build a responsive bakery website with menu and online booking'}
+          />
         </div>
         <div className="mt-4 flex flex-wrap gap-2" role="list" aria-label="Ideas">
           {EXAMPLES.map((x) => (
@@ -124,7 +241,7 @@ function Start({ onSend, busy, aiReady }: { onSend: (t: string) => void; busy: b
           ))}
         </div>
 
-        <h3 className="mt-10 text-sm font-semibold">Who is on the team</h3>
+        <h3 className="mt-10 text-sm font-semibold">How your AI Engineering team works</h3>
         <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
           {TEAM.map((m) => (
             <li key={m.role} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-3">
@@ -137,7 +254,7 @@ function Start({ onSend, busy, aiReady }: { onSend: (t: string) => void; busy: b
           ))}
         </ul>
         <Notice tone="info" className="mt-6" title="What to expect">
-          It is one AI model (Gemini) taking each role in turn, so it can be wrong. You see a short note from each role about what it decided and why. It writes code for you to read; it never runs it. You copy or download the files, or use the VS Code extension to review them against your own project before anything is written.
+          Each step is planned, written, and reviewed cleanly. Static HTML/CSS/JS websites include a live sandboxed preview right in the chat so you can inspect the design, switch desktop/mobile views, and download the site bundle.
         </Notice>
       </div>
     </div>
@@ -151,9 +268,22 @@ export default function Engineer() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const [search, setSearch] = useSearchParams();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profName, setProfName] = useState('');
+  const [profSpecialty, setProfSpecialty] = useState('');
+  const [profDescription, setProfDescription] = useState('');
+  const [profStack, setProfStack] = useState('Semantic HTML5, Modern CSS, Vanilla JS');
+  const [profInstructions, setProfInstructions] = useState('');
+  const [profColor, setProfColor] = useState('#0E8A6B');
+  const [profAiProvider, setProfAiProvider] = useState('');
+  const [profAiModel, setProfAiModel] = useState('');
   const [draftAi, setDraftAi] = useState<{ provider: string; model: string }>({
     provider: ws.aiProvider ?? '',
     model: ws.aiModel ?? '',
@@ -161,10 +291,90 @@ export default function Engineer() {
   useEffect(() => {
     setDraftAi({ provider: ws.aiProvider ?? '', model: ws.aiModel ?? '' });
   }, [ws.aiProvider, ws.aiModel]);
+  const profilesQ = useWQuery<{ templates: EngProfileTemplate[]; profiles: EngProfile[] }>('/engineer/profiles', { enabled: can('member') });
   const sessionsQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', { enabled: can('member') });
   const activeSession = sid ? sessionsQ.data?.sessions.find((s) => s.id === sid) : undefined;
   const activeProvider = activeSession ? (activeSession.aiProvider ?? '') : draftAi.provider;
   const activeModel = activeSession ? (activeSession.aiModel ?? '') : draftAi.model;
+
+  const openAddEngineer = () => {
+    setEditingProfileId(null);
+    setProfName('');
+    setProfSpecialty('');
+    setProfDescription('');
+    setProfStack('Semantic HTML5, Modern CSS, Vanilla JS');
+    setProfInstructions('');
+    setProfColor('#0E8A6B');
+    setProfAiProvider('');
+    setProfAiModel('');
+    setProfileSheetOpen(true);
+  };
+
+  const openEditEngineer = (p: EngProfile) => {
+    setEditingProfileId(p.id);
+    setProfName(p.name);
+    setProfSpecialty(p.specialty);
+    setProfDescription(p.description);
+    setProfStack(p.stack);
+    setProfInstructions(p.instructions);
+    setProfColor(p.avatarColor);
+    setProfAiProvider(p.aiProvider ?? '');
+    setProfAiModel(p.aiModel ?? '');
+    setProfileSheetOpen(true);
+  };
+
+  const applyTemplateToForm = (t: EngProfileTemplate) => {
+    setProfName(t.name);
+    setProfSpecialty(t.specialty);
+    setProfDescription(t.description);
+    setProfStack(t.stack);
+    setProfInstructions(t.instructions);
+    setProfColor(t.avatarColor);
+  };
+
+  const saveEngineerProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profName.trim() || !profSpecialty.trim()) return;
+    setSavingProfile(true);
+    try {
+      const payload = {
+        name: profName.trim(),
+        specialty: profSpecialty.trim(),
+        description: profDescription.trim(),
+        stack: profStack.trim(),
+        instructions: profInstructions.trim(),
+        avatarColor: profColor,
+        aiProvider: profAiProvider || null,
+        aiModel: profAiProvider ? profAiModel.trim() || null : null,
+      };
+      if (editingProfileId) {
+        await api.patch(`/engineer/profiles/${editingProfileId}`, payload);
+        toast.show('Engineer updated.', 'ok');
+      } else {
+        const res = await api.post<{ profile: EngProfile }>('/engineer/profiles', payload);
+        setSelectedProfileId(res.profile.id);
+        toast.show(`${res.profile.name} added to your engineers.`, 'ok');
+      }
+      await qc.invalidateQueries({ queryKey: ['w', wid, '/engineer/profiles'] });
+      setProfileSheetOpen(false);
+    } catch (err) {
+      toast.show(errorText(err), 'error');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const removeEngineerProfile = async (p: EngProfile) => {
+    if (!(await confirm({ title: `Remove ${p.name}?`, body: 'Existing chats built with this engineer will remain intact.', confirm: 'Remove', danger: true }))) return;
+    try {
+      await api.del(`/engineer/profiles/${p.id}`);
+      if (selectedProfileId === p.id) setSelectedProfileId('');
+      await qc.invalidateQueries({ queryKey: ['w', wid, '/engineer/profiles'] });
+      toast.show('Engineer removed.', 'ok');
+    } catch (err) {
+      toast.show(errorText(err), 'error');
+    }
+  };
 
   const editorsOpen = search.get('editors') === '1';
   const setEditors = (on: boolean) => {
@@ -205,6 +415,7 @@ export default function Engineer() {
         source: 'web',
         aiProvider: draftAi.provider || null,
         aiModel: draftAi.provider ? draftAi.model.trim() || null : null,
+        profileId: selectedProfileId || null,
       });
       await qc.invalidateQueries({ queryKey: ['w'], predicate: (x) => String(x.queryKey[2]).startsWith('/engineer') });
       nav(to(`engineer/${out.session.id}`));
@@ -252,6 +463,9 @@ export default function Engineer() {
             />
           </div>
           <div className="ml-auto flex items-center gap-1.5">
+            <Button size="sm" icon={<UserPlus size={15} />} onClick={openAddEngineer}>
+              Add Engineer
+            </Button>
             <Button size="sm" icon={<Terminal size={15} />} onClick={() => setEditors(true)}>
               VS Code
             </Button>
@@ -263,7 +477,26 @@ export default function Engineer() {
             </IconButton>
           </div>
         </header>
-        {sid ? <Thread key={sid} sid={sid} /> : <Start onSend={(t) => void create(t)} busy={creating} aiReady={aiReady} />}
+        {sid ? (
+          <Thread key={sid} sid={sid} />
+        ) : (
+          <Start
+            onSend={(t) => void create(t)}
+            busy={creating}
+            aiReady={aiReady}
+            profiles={profilesQ.data?.profiles ?? []}
+            templates={profilesQ.data?.templates ?? []}
+            selectedProfileId={selectedProfileId}
+            onSelectProfile={(id) => {
+              setSelectedProfileId(id);
+              const prof = (profilesQ.data?.profiles ?? []).find((p) => p.id === id);
+              if (prof?.aiProvider) setDraftAi({ provider: prof.aiProvider, model: prof.aiModel ?? '' });
+            }}
+            onAddEngineer={openAddEngineer}
+            onEditEngineer={openEditEngineer}
+            onDeleteEngineer={(p) => void removeEngineerProfile(p)}
+          />
+        )}
       </section>
       <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} title="Chats" width="max-w-sm">
         <div className="-m-5 h-[70vh]">
@@ -272,6 +505,86 @@ export default function Engineer() {
       </Sheet>
       <Sheet open={editorsOpen} onClose={() => setEditors(false)} title="Editors" width="max-w-lg">
         <EditorsPanel />
+      </Sheet>
+      <Sheet open={profileSheetOpen} onClose={() => setProfileSheetOpen(false)} title={editingProfileId ? 'Edit AI Engineer' : 'Add AI Engineer for your work'} width="max-w-xl">
+        <form onSubmit={(e) => void saveEngineerProfile(e)} className="space-y-4">
+          {!editingProfileId && (profilesQ.data?.templates?.length ?? 0) > 0 && (
+            <div>
+              <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted">
+                <Sparkles size={13} className="text-brand" /> Start from a work template (optional)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {profilesQ.data!.templates.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => applyTemplateToForm(t)}
+                    className="rounded-full border border-line bg-panel2 px-2.5 py-1 text-xs text-muted hover:border-brand hover:text-ink"
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Engineer name">
+              <Input value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="e.g. Clinic Website Builder" required maxLength={60} />
+            </Field>
+            <Field label="Work specialty">
+              <Input value={profSpecialty} onChange={(e) => setProfSpecialty(e.target.value)} placeholder="e.g. Dental & medical websites" required maxLength={100} />
+            </Field>
+          </div>
+          <Field label="Preferred tech stack" optional hint="Tell the Architect which stack this Engineer should choose by default.">
+            <Input value={profStack} onChange={(e) => setProfStack(e.target.value)} placeholder="e.g. HTML5, CSS3, Vanilla JS (or React, Tailwind, Express)" maxLength={200} />
+          </Field>
+          <Field label="Short description" optional>
+            <Input value={profDescription} onChange={(e) => setProfDescription(e.target.value)} placeholder="What kind of websites or software does this engineer build?" maxLength={500} />
+          </Field>
+          <Field label="Work instructions & standards" optional hint="Injected into Analyst, Architect, Developer, Tester, and Reviewer whenever you use this Engineer.">
+            <Textarea
+              rows={4}
+              value={profInstructions}
+              onChange={(e) => setProfInstructions(e.target.value)}
+              placeholder="e.g. Always design responsive pages for Indian SMB clients, include appointment booking form, WhatsApp CTA, pricing table, FAQ section, and clean mobile navigation."
+              maxLength={3000}
+            />
+          </Field>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium">Badge colour</p>
+            <div className="flex flex-wrap gap-2">
+              {PROFILE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Color ${c}`}
+                  onClick={() => setProfColor(c)}
+                  className={clsx('size-7 rounded-full border-2 transition-transform', profColor === c ? 'scale-110 border-ink' : 'border-transparent')}
+                  style={{ background: c }}
+                />
+              ))}
+            </div>
+          </div>
+          <AiModelPicker
+            provider={profAiProvider}
+            model={profAiModel}
+            autoLabel="Follow workspace setting"
+            providerLabel="Default AI provider for this Engineer"
+            modelLabel="Default AI model for this Engineer"
+            onChange={({ provider, model }) => {
+              setProfAiProvider(provider);
+              setProfAiModel(model);
+            }}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setProfileSheetOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingProfile} disabled={!profName.trim() || !profSpecialty.trim()}>
+              {editingProfileId ? 'Save changes' : 'Create Engineer'}
+            </Button>
+          </div>
+        </form>
       </Sheet>
     </div>
   );

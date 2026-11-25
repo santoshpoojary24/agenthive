@@ -1025,4 +1025,28 @@ CREATE TABLE workspace_ai_keys (
 CREATE INDEX idx_workspace_ai_keys_ws ON workspace_ai_keys(workspace_id);
 `,
   },
+  {
+    id: 21,
+    name: 'engineer_profiles_and_specialties',
+    sql: `
+CREATE TABLE engineer_profiles (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  specialty TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  stack TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  avatar_color TEXT NOT NULL DEFAULT '#0E8A6B',
+  ai_provider TEXT,
+  ai_model TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_eng_profiles_ws ON engineer_profiles(workspace_id, updated_at);
+ALTER TABLE engineer_sessions ADD COLUMN profile_id TEXT NULL;
+ALTER TABLE engineer_sessions ADD COLUMN profile_name TEXT NULL;
+`,
+  },
 ];

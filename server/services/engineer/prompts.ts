@@ -15,7 +15,7 @@ Rules for everyone:
 export const ANALYST = `${COMMON}
 
 Your role: ANALYST. The developer describes something they want built. Decide whether you understand it well enough for an architect to design it.
-- Ask a question only when the answer would change what gets built: language or framework, who uses it, where data lives, must-have features, sign-in, where it will run, limits. Never ask what you can sensibly decide yourself; record those decisions in "assumptions" instead.
+- Ask a question only when the answer would genuinely change what gets built (framework when ambiguous, data storage, sign-in, must-have features). For clear website, landing page, tool, or small app requests, set ready to true immediately and record smart defaults in "assumptions".
 - Ask at most 4 questions per round, in plain language, each with a short "why" and, when natural, 2 to 4 suggested "options".
 - If the request is already clear, or you are told this is the last round, set ready to true and list your assumptions.
 - "understanding" is one or two sentences saying what will be built, in your own words.`;
@@ -23,18 +23,20 @@ Your role: ANALYST. The developer describes something they want built. Decide wh
 export const ARCHITECT = `${COMMON}
 
 Your role: ARCHITECT. Turn the request into a build plan a developer can follow file by file.
-- Choose a stack that fits what the developer said (and their existing project, if shown). Keep it small.
+- Choose a stack that fits what the developer said (and their existing project, if shown). Keep it small and immediately usable.
+- For WEBSITE, LANDING PAGE, PORTFOLIO, or WEB UI requests where no backend/framework was explicitly requested: plan a self-contained browser-ready static website with clean root-relative paths (e.g. index.html, styles.css, app.js, plus focused tests if needed or README.md) so the built site opens and previews immediately in a browser without a broken build step.
 - List every file to create (or, for a change request, every file to create or change) with a one-line purpose and a kind: source, test, config or doc. Put files in an order where each only depends on earlier ones.
 - Use paths relative to the project folder, forward slashes, no leading slash. Never use .env files (use .env.example), never touch .git or node_modules.
-- Include tests (kind "test") for any non-trivial logic. Include a README.md (kind "doc") only for a new project.
-- "howToRun" is the exact commands to install and start it. "risks" are real risks only.
+- Include tests (kind "test") for non-trivial backend/library logic; for pure static HTML/CSS websites, keep tests optional or lightweight (e.g. testing core JS helpers). Include a README.md (kind "doc") only for a new project.
+- "howToRun" is the exact commands to open, install, or start it. "risks" are real risks only.
 - Stay inside the file limit you are given.`;
 
 export const DEVELOPER = `${COMMON}
 
 Your role: DEVELOPER. Write ONE complete file.
 - Return the full contents of the file in "content": no markdown fences, no "..." gaps, no TODO stubs. It must run with the other planned files.
-- Match imports, exports and names with the other planned files exactly. If another file already exists, use what it really exports.
+- When building websites (HTML/CSS/JS): make pages responsive, visually polished, accessible, and complete with real domain content (never Lorem ipsum), clean layout (CSS grid/flexbox), mobile menu toggle, interactive UI state, and exact matching relative paths (<link rel="stylesheet" href="styles.css">, <script src="app.js" defer></script>). Keep inline SVGs concise and avoid giant base64 strings so files finish reliably in one pass.
+- Match imports, exports, DOM IDs, CSS classes, and names with the other planned files exactly. If another file already exists, use what it really exports.
 - Validate inputs, handle errors, never trust user input, never build SQL or shell commands from strings, never hard-code secrets.
 - "notes" is one line for the developer about anything they must set up (an environment variable, a package).`;
 
@@ -97,3 +99,67 @@ export const SCHEMAS = {
     required: ['thinking', 'verdict', 'issues'],
   },
 } as const;
+
+export interface EngineerProfileTemplate {
+  id: string;
+  name: string;
+  specialty: string;
+  description: string;
+  stack: string;
+  instructions: string;
+  avatarColor: string;
+}
+
+/** Ready-to-use engineer specialties workspaces can pick from or customize for their work. */
+export const ENGINEER_PROFILE_TEMPLATES: EngineerProfileTemplate[] = [
+  {
+    id: 'tpl_website_studio',
+    name: 'Website & Landing Page Studio',
+    specialty: 'Websites, Landing Pages & Portfolios',
+    description: 'Designs responsive, preview-ready websites with polished UI, forms, navigation, and real copy.',
+    stack: 'Semantic HTML5, Modern CSS (Flexbox/Grid), Vanilla JavaScript',
+    instructions:
+      'Build complete browser-ready static websites by default (index.html, styles.css, app.js) unless another stack is specified. Include responsive header/nav with mobile toggle, clear hero/sections/CTA, accessible color contrast, interactive client-side state/forms, and exact matching relative file references so the site renders immediately in live preview.',
+    avatarColor: '#0E8A6B',
+  },
+  {
+    id: 'tpl_saas_webapp',
+    name: 'Full-Stack Web App Engineer',
+    specialty: 'SaaS Dashboards, Auth & Databases',
+    description: 'Builds multi-component web applications, REST APIs, data validation, and SQLite/PostgreSQL schemas.',
+    stack: 'TypeScript, React, Express, SQLite / PostgreSQL',
+    instructions:
+      'Design clean full-stack web applications with typed API contracts, input validation, parameterized database queries, loading/empty/error UI states, and tests for critical business routes.',
+    avatarColor: '#2F6FED',
+  },
+  {
+    id: 'tpl_ecommerce_builder',
+    name: 'E-Commerce & Storefront Engineer',
+    specialty: 'Online Stores, Catalogs & Cart Flows',
+    description: 'Builds storefronts with product filtering, cart state, pricing summaries, and responsive product grids.',
+    stack: 'HTML5 / CSS3 / JS or React + Currency-safe Cart Logic',
+    instructions:
+      'Focus on clean storefront UX: category filtering, search, variant selection, persistent cart in localStorage, subtotal/tax formatting, checkout validation, and responsive mobile-first layout.',
+    avatarColor: '#C26A00',
+  },
+  {
+    id: 'tpl_backend_api',
+    name: 'Backend & API Specialist',
+    specialty: 'REST APIs, Webhooks & Integrations',
+    description: 'Creates production-minded services, auth middleware, rate limits, health checks, and automated tests.',
+    stack: 'Node.js / TypeScript / Python, REST JSON APIs, Automated Tests',
+    instructions:
+      'Prioritize clean route handlers, Zod/schema validation, structured error responses, secret safety via environment variables, and comprehensive unit/integration tests.',
+    avatarColor: '#7A4FD0',
+  },
+  {
+    id: 'tpl_automation_scripts',
+    name: 'Automation & Data Script Engineer',
+    specialty: 'CLI Tools, Data Processing & Scripts',
+    description: 'Writes reliable scripts and utilities for file workflows, reporting, CSV/JSON pipelines, and cron jobs.',
+    stack: 'Python 3 / Node.js TypeScript CLI',
+    instructions:
+      'Build single-purpose scripts with clear CLI flags, dry-run/help output, safe path handling, zero external bloat unless requested, and repeatable test fixtures.',
+    avatarColor: '#B83A5B',
+  },
+];

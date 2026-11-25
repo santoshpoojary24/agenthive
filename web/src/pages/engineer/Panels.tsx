@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Download, FileCode2, Send } from 'lucide-react';
-import { activeRole, answersToSend, downloadName, ROLES, sizeLabel, type EngFile, type EngFileMeta, type EngQuestion, type EngStage, type EngStatus } from '../../lib/engineer';
+import { Download, Eye, EyeOff, FileCode2, Monitor, Send, Smartphone } from 'lucide-react';
+import { activeRole, answersToSend, buildWebsitePreviewHtml, downloadName, ROLES, sizeLabel, type EngFile, type EngFileMeta, type EngQuestion, type EngStage, type EngStatus } from '../../lib/engineer';
 import { Button, CopyButton, Input, Notice, Spinner } from '../../ui/kit';
 import { ROLE_COLOR } from './Blocks';
 
@@ -94,10 +94,13 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-/** The files the team wrote. Open one to read the code; copy or download it. Nothing here is ever run. */
+/** The files the team wrote. Open one to read the code; copy, download, or preview websites safely. */
 export function FilesPanel({ meta, files, loading, open, onOpen, howToRun }: { meta: EngFileMeta[]; files: EngFile[] | undefined; loading: boolean; open: string | null; onOpen: (path: string | null) => void; howToRun?: string }) {
   const byPath = new Map((files ?? []).map((f) => [f.path, f]));
   const list = meta.length ? meta : (files ?? []);
+  const preview = useMemo(() => buildWebsitePreviewHtml(files ?? []), [files]);
+  const [showPreview, setShowPreview] = useState(true);
+  const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   if (!list.length) return null;
   const all = (files ?? []).map((f) => `// ===== ${f.path} =====\n${f.content}`).join('\n\n');
   return (
@@ -105,8 +108,53 @@ export function FilesPanel({ meta, files, loading, open, onOpen, howToRun }: { m
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <FileCode2 size={16} className="text-brand" aria-hidden />
         <h3 className="text-sm font-semibold">Files ({list.length})</h3>
-        <div className="ml-auto flex items-center gap-1.5">{all && <CopyButton text={all} label="Copy all" />}</div>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {preview && (
+            <>
+              <Button size="sm" variant={showPreview ? 'primary' : 'secondary'} icon={showPreview ? <EyeOff size={14} /> : <Eye size={14} />} onClick={() => setShowPreview((v) => !v)}>
+                {showPreview ? 'Hide preview' : 'Preview website'}
+              </Button>
+              <Button size="sm" icon={<Download size={14} />} onClick={() => download('website-bundle.html', preview.html)}>
+                Download site
+              </Button>
+            </>
+          )}
+          {all && <CopyButton text={all} label="Copy all" />}
+        </div>
       </div>
+      {preview && showPreview && (
+        <div className="border-b border-line bg-panel2/50 p-3" data-testid="eng-website-preview">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+            <span>
+              Live Website Preview (<code className="font-mono">{preview.entryPath}</code>) · Sandbox isolated
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setViewport('desktop')}
+                className={clsx('inline-flex items-center gap-1 rounded border px-2 py-1', viewport === 'desktop' ? 'border-brand bg-brand-tint text-brand' : 'border-line bg-panel text-muted')}
+              >
+                <Monitor size={12} /> Desktop
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewport('mobile')}
+                className={clsx('inline-flex items-center gap-1 rounded border px-2 py-1', viewport === 'mobile' ? 'border-brand bg-brand-tint text-brand' : 'border-line bg-panel text-muted')}
+              >
+                <Smartphone size={12} /> Mobile
+              </button>
+            </div>
+          </div>
+          <div className={clsx('mx-auto overflow-hidden rounded-lg border border-line bg-white', viewport === 'mobile' ? 'max-w-[390px]' : 'w-full')}>
+            <iframe
+              title={`Website preview for ${preview.entryPath}`}
+              srcDoc={preview.html}
+              sandbox="allow-scripts allow-forms"
+              className="h-[460px] w-full border-0 bg-white"
+            />
+          </div>
+        </div>
+      )}
       <ul className="divide-y divide-line">
         {list.map((f) => {
           const full = byPath.get(f.path);

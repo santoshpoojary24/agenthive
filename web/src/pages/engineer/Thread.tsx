@@ -87,6 +87,7 @@ export function Thread({ sid }: { sid: string }) {
               {statusLabel(s)}
             </Pill>
           </span>
+          {s.profileName && <Pill tone="brand">{s.profileName}</Pill>}
           {s.source === 'vscode' && <Pill tone="neutral">From VS Code</Pill>}
         </div>
         <RoleStrip stage={s.stage} status={s.status} />

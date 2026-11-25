@@ -19,12 +19,39 @@ export interface EngSession {
   source: 'web' | 'vscode';
   aiProvider?: string | null;
   aiModel?: string | null;
+  profileId?: string | null;
+  profileName?: string | null;
   error: string | null;
   llmCalls: number;
   questions?: EngQuestion[];
   mine: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EngProfile {
+  id: string;
+  name: string;
+  specialty: string;
+  description: string;
+  stack: string;
+  instructions: string;
+  avatarColor: string;
+  aiProvider: string | null;
+  aiModel: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EngProfileTemplate {
+  id: string;
+  name: string;
+  specialty: string;
+  description: string;
+  stack: string;
+  instructions: string;
+  avatarColor: string;
 }
 export interface EngFileMeta {
   path: string;
@@ -172,3 +199,67 @@ export const normalizeCode = (raw: string | null | undefined): string | null => 
   const s = (raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : null;
 };
+
+/**
+ * Bundles the session's generated HTML, CSS, and JS files into a standalone HTML document
+ * so static websites can be previewed safely inside a sandboxed iframe.
+ */
+export function buildWebsitePreviewHtml(files: Pick<EngFile, 'path' | 'content'>[]): { entryPath: string; html: string } | null {
+  if (!files.length) return null;
+  const norm = (p: string) => p.replace(/^\.?\//, '').replace(/\\/g, '/').toLowerCase();
+  const byNorm = new Map(files.map((f) => [norm(f.path), f]));
+  const entry =
+    byNorm.get('index.html') ??
+    byNorm.get('public/index.html') ??
+    files.find((f) => /\.html?$/i.test(f.path));
+  if (!entry) return null;
+
+  const entryDir = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/') + 1) : '';
+  const resolveAsset = (ref: string) => {
+    const clean = ref.trim().split('#')[0]!.split('?')[0]!;
+    if (!clean || /^(?:https?:|data:|mailto:|tel:|\/\/)/i.test(clean)) return null;
+    const stripped = clean.replace(/^\.?\//, '');
+    return (
+      byNorm.get(norm(entryDir + stripped)) ??
+      byNorm.get(norm(stripped)) ??
+      null
+    );
+  };
+
+  let html = entry.content;
+  const inlinedCss = new Set<string>();
+  const inlinedJs = new Set<string>();
+
+  // Replace relative <link rel="stylesheet" href="..."> tags with inline <style>
+  html = html.replace(/<link\b([^>]*?)\bhref=(["'])([^"']+)\2([^>]*)>/gi, (full, before, _q, href, after) => {
+    const attrs = `${before} ${after}`.toLowerCase();
+    if (attrs.includes('rel=') && !attrs.includes('stylesheet')) return full;
+    const asset = resolveAsset(href);
+    if (!asset || !/\.css$/i.test(asset.path)) return full;
+    inlinedCss.add(norm(asset.path));
+    return `<style data-file="${asset.path}">\n${asset.content}\n</style>`;
+  });
+
+  // Replace relative <script src="..."></script> tags with inline <script>
+  html = html.replace(/<script\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>\s*<\/script>/gi, (full, _before, _q, src) => {
+    const asset = resolveAsset(src);
+    if (!asset || !/\.[cm]?js$/i.test(asset.path)) return full;
+    inlinedJs.add(norm(asset.path));
+    const safeJs = asset.content.replace(/<\/script/gi, '<\\/script');
+    return `<script data-file="${asset.path}">\n${safeJs}\n</script>`;
+  });
+
+  // If no explicit CSS/JS matched (e.g. partial snippet), attach root sibling styles/scripts
+  const extraCss = files.filter((f) => /\.css$/i.test(f.path) && !inlinedCss.has(norm(f.path)));
+  const extraJs = files.filter((f) => /\.[cm]?js$/i.test(f.path) && !/\.(test|spec)\./i.test(f.path) && !inlinedJs.has(norm(f.path)));
+  if (extraCss.length && !inlinedCss.size) {
+    const block = extraCss.map((f) => `<style data-file="${f.path}">\n${f.content}\n</style>`).join('\n');
+    html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${block}\n</head>`) : `${block}\n${html}`;
+  }
+  if (extraJs.length && !inlinedJs.size) {
+    const block = extraJs.map((f) => `<script data-file="${f.path}">\n${f.content.replace(/<\/script/gi, '<\\/script')}\n</script>`).join('\n');
+    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${block}\n</body>`) : `${html}\n${block}`;
+  }
+
+  return { entryPath: entry.path, html };
+}

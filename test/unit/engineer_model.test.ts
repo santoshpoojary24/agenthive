@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { activeRole, answersToSend, backoffMs, buildBlocks, downloadName, filesTouched, isLive, liveActivity, mergeEvents, normalizeCode, sizeLabel, statusLabel, type EngEvent } from '../../web/src/lib/engineer.ts';
+import { activeRole, answersToSend, backoffMs, buildBlocks, buildWebsitePreviewHtml, downloadName, filesTouched, isLive, liveActivity, mergeEvents, normalizeCode, sizeLabel, statusLabel, type EngEvent } from '../../web/src/lib/engineer.ts';
 
 const ev = (id: number, kind: string, agent = 'Developer', turn = 1, text = '', data: any = null): EngEvent => ({ id, turn, agent, kind, text, data, createdAt: '2026-01-01T00:00:00Z' });
 
@@ -96,5 +96,21 @@ describe('the AI Engineer chat model (web)', () => {
     assert.equal(normalizeCode('BCDF-23456'), null);
     assert.equal(normalizeCode(null), null);
     assert.equal(normalizeCode('<script>'), null);
+  });
+
+  it('bundles static website HTML, CSS, and JS files into a single preview document', () => {
+    assert.equal(buildWebsitePreviewHtml([{ path: 'src/index.ts', content: 'export const x = 1;' }]), null);
+    const out = buildWebsitePreviewHtml([
+      {
+        path: 'index.html',
+        content: '<!DOCTYPE html><html><head><link rel="stylesheet" href="./styles.css"></head><body><h1>Site</h1><script src="app.js"></script></body></html>',
+      },
+      { path: 'styles.css', content: 'body { color: navy; }' },
+      { path: 'app.js', content: 'console.log("</script>");' },
+    ]);
+    assert.ok(out);
+    assert.equal(out.entryPath, 'index.html');
+    assert.match(out.html, /<style data-file="styles\.css">\s*body \{ color: navy; \}/);
+    assert.match(out.html, /<script data-file="app\.js">\s*console\.log\("<\\\/script>"\);/);
   });
 });

@@ -9,7 +9,7 @@ import type { LlmGateway } from '../llm/index.ts';
 import { LlmError, type Tier } from '../llm/types.ts';
 import { isRetryable, type JobQueue } from '../queue.ts';
 import { MAX_FILE_BYTES, MAX_SESSION_BYTES, MAX_SESSION_FILES, safeRelPath } from './paths.ts';
-import { ANALYST, ARCHITECT, DEVELOPER, FIXER, REVIEWER, SCHEMAS, TESTER, type Role } from './prompts.ts';
+import { ANALYST, ARCHITECT, DEVELOPER, ENGINEER_PROFILE_TEMPLATES, FIXER, REVIEWER, SCHEMAS, TESTER, type EngineerProfileTemplate, type Role } from './prompts.ts';
 
 export type Status = 'running' | 'awaiting_answer' | 'done' | 'failed' | 'cancelled';
 export type Stage = 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
@@ -58,6 +58,14 @@ export interface Issue {
   problem: string;
   suggestion?: string;
 }
+export interface ProfileSnapshot {
+  id: string;
+  name: string;
+  specialty: string;
+  stack: string;
+  instructions: string;
+}
+
 interface State {
   request: string;
   history: string[];
@@ -71,8 +79,37 @@ interface State {
   fixQueue: { path: string; issues: Issue[] }[];
   pendingQuestions: Question[];
   knownIssues: Issue[];
+  profile?: ProfileSnapshot;
 }
-const freshState = (request: string, history: string[] = []): State => ({ request, history, clarifyRound: 0, answers: [], assumptions: [], codeIndex: 0, reviewRound: 0, fixQueue: [], pendingQuestions: [], knownIssues: [] });
+const freshState = (request: string, history: string[] = [], profile?: ProfileSnapshot): State => ({
+  request,
+  history,
+  clarifyRound: 0,
+  answers: [],
+  assumptions: [],
+  codeIndex: 0,
+  reviewRound: 0,
+  fixQueue: [],
+  pendingQuestions: [],
+  knownIssues: [],
+  ...(profile ? { profile } : {}),
+});
+
+interface ProfileRow {
+  id: string;
+  workspace_id: string;
+  name: string;
+  specialty: string;
+  description: string;
+  stack: string;
+  instructions: string;
+  avatar_color: string;
+  ai_provider: string | null;
+  ai_model: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 interface SessionRow {
   id: string;
@@ -88,6 +125,8 @@ interface SessionRow {
   source: string;
   ai_provider: string | null;
   ai_model: string | null;
+  profile_id: string | null;
+  profile_name: string | null;
   llm_calls: number;
   error: string | null;
   created_at: string;
@@ -165,37 +204,191 @@ export class EngineerService {
     queue.register('engineer.step', (p, job) => this.step(p, job));
   }
 
+  /* ----------------------------------- custom engineer profiles ----------------------------------- */
+
+  private profileView(r: ProfileRow) {
+    return {
+      id: r.id,
+      name: r.name,
+      specialty: r.specialty,
+      description: r.description,
+      stack: r.stack,
+      instructions: r.instructions,
+      avatarColor: r.avatar_color,
+      aiProvider: r.ai_provider ?? null,
+      aiModel: r.ai_model ?? null,
+      createdBy: r.created_by ?? null,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  listProfiles(workspaceId: string): { templates: EngineerProfileTemplate[]; profiles: ReturnType<EngineerService['profileView']>[] } {
+    let rows: ProfileRow[] = [];
+    try {
+      rows = this.db.all<ProfileRow>('SELECT * FROM engineer_profiles WHERE workspace_id = ? ORDER BY updated_at DESC', workspaceId);
+    } catch {
+      rows = [];
+    }
+    return { templates: ENGINEER_PROFILE_TEMPLATES, profiles: rows.map((r) => this.profileView(r)) };
+  }
+
+  createProfile(
+    workspaceId: string,
+    actor: Actor,
+    input: {
+      name: string;
+      specialty: string;
+      description?: string;
+      stack?: string;
+      instructions?: string;
+      avatarColor?: string;
+      aiProvider?: string | null;
+      aiModel?: string | null;
+    },
+  ) {
+    const name = oneLine(input.name, 60);
+    const specialty = oneLine(input.specialty, 100);
+    if (!name) throw badRequest('Give this Engineer a name.');
+    if (!specialty) throw badRequest('Describe the type of work or specialty for this Engineer.');
+    const existingCount = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM engineer_profiles WHERE workspace_id = ?', workspaceId)?.n ?? 0;
+    if (existingCount >= 30) throw badRequest('You can add up to 30 custom Engineers in a workspace.');
+    const id = newId('epf', 12);
+    const now = nowIso();
+    const avatarColor = /^#[0-9a-fA-F]{6}$/.test(input.avatarColor ?? '') ? input.avatarColor! : '#0E8A6B';
+    this.db.run(
+      `INSERT INTO engineer_profiles (id, workspace_id, name, specialty, description, stack, instructions, avatar_color, ai_provider, ai_model, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      workspaceId,
+      name,
+      specialty,
+      clip(input.description ?? '', 500).trim(),
+      oneLine(input.stack ?? '', 200),
+      clip(input.instructions ?? '', 3000).trim(),
+      avatarColor,
+      input.aiProvider?.trim() || null,
+      input.aiProvider?.trim() ? input.aiModel?.trim() || null : null,
+      actor.id,
+      now,
+      now,
+    );
+    const row = this.db.get<ProfileRow>('SELECT * FROM engineer_profiles WHERE id = ?', id)!;
+    this.audit.log({ workspaceId, actor: { type: 'user', id: actor.id, name: actor.name }, action: 'engineer.profile.create', target: { type: 'engineer_profile', id }, detail: { name, specialty } });
+    return this.profileView(row);
+  }
+
+  updateProfile(
+    workspaceId: string,
+    profileId: string,
+    input: {
+      name?: string;
+      specialty?: string;
+      description?: string;
+      stack?: string;
+      instructions?: string;
+      avatarColor?: string;
+      aiProvider?: string | null;
+      aiModel?: string | null;
+    },
+  ) {
+    const cur = this.db.get<ProfileRow>('SELECT * FROM engineer_profiles WHERE id = ? AND workspace_id = ?', profileId, workspaceId);
+    if (!cur) throw notFound('Engineer profile');
+    const name = input.name !== undefined ? oneLine(input.name, 60) : cur.name;
+    const specialty = input.specialty !== undefined ? oneLine(input.specialty, 100) : cur.specialty;
+    if (!name) throw badRequest('Engineer name cannot be empty.');
+    if (!specialty) throw badRequest('Engineer specialty cannot be empty.');
+    const nextProvider = input.aiProvider === undefined ? cur.ai_provider : (input.aiProvider?.trim() || null);
+    const nextModel = input.aiModel !== undefined ? (nextProvider ? input.aiModel?.trim() || null : null) : nextProvider === cur.ai_provider ? cur.ai_model : null;
+    this.db.run(
+      `UPDATE engineer_profiles SET name = ?, specialty = ?, description = ?, stack = ?, instructions = ?, avatar_color = ?, ai_provider = ?, ai_model = ?, updated_at = ? WHERE id = ?`,
+      name,
+      specialty,
+      input.description !== undefined ? clip(input.description, 500).trim() : cur.description,
+      input.stack !== undefined ? oneLine(input.stack, 200) : cur.stack,
+      input.instructions !== undefined ? clip(input.instructions, 3000).trim() : cur.instructions,
+      input.avatarColor && /^#[0-9a-fA-F]{6}$/.test(input.avatarColor) ? input.avatarColor : cur.avatar_color,
+      nextProvider,
+      nextModel,
+      nowIso(),
+      profileId,
+    );
+    return this.profileView(this.db.get<ProfileRow>('SELECT * FROM engineer_profiles WHERE id = ?', profileId)!);
+  }
+
+  deleteProfile(workspaceId: string, profileId: string): void {
+    const r = this.db.run('DELETE FROM engineer_profiles WHERE id = ? AND workspace_id = ?', profileId, workspaceId);
+    if (!r.changes) throw notFound('Engineer profile');
+  }
+
+  private resolveProfile(workspaceId: string, profileId?: string | null): { snapshot: ProfileSnapshot; aiProvider?: string | null; aiModel?: string | null } | null {
+    const pid = profileId?.trim();
+    if (!pid) return null;
+    try {
+      const custom = this.db.get<ProfileRow>('SELECT * FROM engineer_profiles WHERE id = ? AND workspace_id = ?', pid, workspaceId);
+      if (custom) {
+        return {
+          snapshot: { id: custom.id, name: custom.name, specialty: custom.specialty, stack: custom.stack, instructions: custom.instructions },
+          aiProvider: custom.ai_provider,
+          aiModel: custom.ai_model,
+        };
+      }
+    } catch {
+      /* table absent on older test DBs */
+    }
+    const tpl = ENGINEER_PROFILE_TEMPLATES.find((t) => t.id === pid);
+    if (tpl) {
+      return {
+        snapshot: { id: tpl.id, name: tpl.name, specialty: tpl.specialty, stack: tpl.stack, instructions: tpl.instructions },
+      };
+    }
+    throw notFound('Engineer profile');
+  }
+
   /* ----------------------------------- starting and talking ----------------------------------- */
 
-  create(workspaceId: string, actor: Actor, input: { prompt: string; title?: string; source?: 'web' | 'vscode'; context?: unknown; aiProvider?: string | null; aiModel?: string | null }): ReturnType<EngineerService['view']> {
+  create(
+    workspaceId: string,
+    actor: Actor,
+    input: { prompt: string; title?: string; source?: 'web' | 'vscode'; context?: unknown; aiProvider?: string | null; aiModel?: string | null; profileId?: string | null },
+  ): ReturnType<EngineerService['view']> {
     const prompt = input.prompt.trim();
     if (prompt.length < 3) throw badRequest('Tell the team what you want to build.');
     if (prompt.length > 8000) throw badRequest('That is too long. Keep it under 8000 characters; you can add detail in follow-up messages.');
     this.assertCapacity(workspaceId);
+    const resolvedProfile = this.resolveProfile(workspaceId, input.profileId);
     const id = newId('eng', 12);
     const now = nowIso();
     const title = oneLine(input.title || prompt, 70) || 'New build';
-    const aiProvider = input.aiProvider?.trim() || null;
-    const aiModel = input.aiModel?.trim() || null;
+    const aiProvider = input.aiProvider?.trim() || resolvedProfile?.aiProvider || null;
+    const aiModel = input.aiModel?.trim() || (!input.aiProvider?.trim() ? resolvedProfile?.aiModel : null) || null;
     this.db.tx(() => {
       this.db.run(
-        `INSERT INTO engineer_sessions (id, workspace_id, user_id, title, status, stage, step_seq, turn, state_json, context_json, source, ai_provider, ai_model, created_at, updated_at)
-         VALUES (?,?,?,?,'running','clarify',0,1,?,?,?,?,?,?,?)`,
+        `INSERT INTO engineer_sessions (id, workspace_id, user_id, title, status, stage, step_seq, turn, state_json, context_json, source, ai_provider, ai_model, profile_id, profile_name, created_at, updated_at)
+         VALUES (?,?,?,?,'running','clarify',0,1,?,?,?,?,?,?,?,?,?)`,
         id,
         workspaceId,
         actor.id,
         title,
-        toJson(freshState(prompt)),
+        toJson(freshState(prompt, [], resolvedProfile?.snapshot)),
         toJson(this.cleanContext(input.context)),
         input.source === 'vscode' ? 'vscode' : 'web',
         aiProvider,
         aiModel,
+        resolvedProfile?.snapshot.id ?? null,
+        resolvedProfile?.snapshot.name ?? null,
         now,
         now,
       );
       this.insertEvent(id, 1, { agent: 'You', kind: 'user', text: prompt });
     });
-    this.audit.log({ workspaceId, actor: { type: 'user', id: actor.id, name: actor.name }, action: 'engineer.start', target: { type: 'engineer_session', id }, detail: { source: input.source ?? 'web' } });
+    this.audit.log({
+      workspaceId,
+      actor: { type: 'user', id: actor.id, name: actor.name },
+      action: 'engineer.start',
+      target: { type: 'engineer_session', id },
+      detail: { source: input.source ?? 'web', ...(resolvedProfile ? { profile: resolvedProfile.snapshot.name } : {}) },
+    });
     this.emitter.emit(id);
     this.enqueue(id, 0, workspaceId);
     return this.view(this.mustRow(workspaceId, id), actor.id);
@@ -244,7 +437,7 @@ export class EngineerService {
     if (s.status === 'awaiting_answer') throw conflict('The team asked you some questions first. Answer them, or stop the build.');
     this.assertCapacity(workspaceId, id);
     const old = this.state(s);
-    const st = freshState(t, [...old.history, old.request].slice(-5).map((h) => clip(h, 500)));
+    const st = freshState(t, [...old.history, old.request].slice(-5).map((h) => clip(h, 500)), old.profile);
     st.understanding = t;
     st.assumptions = old.assumptions;
     st.plan = undefined;
@@ -479,7 +672,7 @@ export class EngineerService {
     ]
       .filter(Boolean)
       .join('\n\n');
-    const { data, calls } = await this.ask(s, agent, 'smart', agent === 'Tester' ? TESTER : DEVELOPER, user, SCHEMAS.code, 24_000);
+    const { data, calls } = await this.ask(s, agent, 'smart', agent === 'Tester' ? TESTER : DEVELOPER, user, SCHEMAS.code, 8192);
     const content = this.cleanFile(data.content, target.path);
     const action = current !== null ? 'update' : 'create';
     st.codeIndex += 1;
@@ -545,7 +738,7 @@ export class EngineerService {
     ]
       .filter(Boolean)
       .join('\n\n');
-    const { data, calls } = await this.ask(s, 'Developer', 'smart', FIXER, user, SCHEMAS.code, 24_000);
+    const { data, calls } = await this.ask(s, 'Developer', 'smart', FIXER, user, SCHEMAS.code, 8192);
     const content = this.cleanFile(data.content, next.path);
     this.assertRoom(s, [{ path: next.path, content }]);
     const evs = this.thinking('Developer', data);
@@ -590,13 +783,67 @@ export class EngineerService {
       calls++;
       try {
         const j = parseJsonLoose(res.text);
-        if (j && typeof j === 'object' && !Array.isArray(j)) return { data: j as Record<string, any>, calls };
+        if (j && typeof j === 'object' && !Array.isArray(j)) {
+          const obj = j as Record<string, any>;
+          if (schema !== SCHEMAS.code || (typeof obj.content === 'string' && obj.content.trim())) {
+            return { data: obj, calls };
+          }
+        }
       } catch {
-        /* try once more */
+        /* try code recovery below or retry */
+      }
+      if (schema === SCHEMAS.code) {
+        const recovered = this.recoverCodePayload(res.text);
+        if (recovered) return { data: recovered, calls };
       }
       if (/max_?tokens|length/i.test(res.finishReason ?? '')) throw new Failure('A file was too long for the AI to finish in one answer. Ask for it to be split into smaller files.');
     }
     throw new Failure('The AI answered in a form that could not be read, twice. Press Retry.');
+  }
+
+  /**
+   * When a model puts HTML/JS/CSS into a fenced block, raw markup, or slightly malformed JSON while writing a code file,
+   * extract `{ thinking, content, notes }` instead of crashing the build. Non-code text without markup/fences still returns null.
+   */
+  private recoverCodePayload(raw: string): Record<string, any> | null {
+    const cleaned = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim();
+    if (!cleaned) return null;
+
+    // 1. Partial/unescaped JSON wrapper containing "content": "..."
+    const contentMatch = /"content"\s*:\s*"([\s\S]*)$/i.exec(cleaned);
+    if (contentMatch) {
+      let body = contentMatch[1]!;
+      const endNotes = /"\s*,\s*"notes"\s*:[\s\S]*$/i.exec(body);
+      if (endNotes) body = body.slice(0, endNotes.index);
+      else body = body.replace(/"\s*\}\s*$/, '');
+      const unescaped = body
+        .replace(/\\r\\n/g, '\n')
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\');
+      if (unescaped.trim()) {
+        const thinkMatch = /"thinking"\s*:\s*"((?:[^"\\]|\\.)*)"/i.exec(cleaned);
+        return {
+          thinking: thinkMatch ? thinkMatch[1]!.replace(/\\"/g, '"').replace(/\\n/g, ' ') : 'Wrote the file content.',
+          content: unescaped,
+          notes: '',
+        };
+      }
+    }
+
+    // 2. Explicit non-JSON markdown fence (```html ... ```, ```css ... ```, etc.)
+    const fenceMatch = /```(?!json\b)[a-zA-Z0-9_+-]*\r?\n([\s\S]*?)\r?\n```/.exec(cleaned);
+    if (fenceMatch && fenceMatch[1]!.trim()) {
+      return { thinking: 'Generated complete file code.', content: fenceMatch[1]!, notes: '' };
+    }
+
+    // 3. Direct browser/web document (<!DOCTYPE html>, <html>, <svg)
+    if (/^\s*(?:<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(cleaned)) {
+      return { thinking: 'Generated complete web markup.', content: cleaned, notes: '' };
+    }
+
+    return null;
   }
 
   private thinking(agent: Role, data: Record<string, any>): Ev[] {
@@ -608,6 +855,13 @@ export class EngineerService {
 
   private brief(st: State): string {
     const parts = [`The developer asks:\n${st.request}`];
+    if (st.profile) {
+      parts.unshift(
+        `Assigned Engineer Profile: ${st.profile.name} (${st.profile.specialty})` +
+          (st.profile.stack ? `\nPreferred stack: ${st.profile.stack}` : '') +
+          (st.profile.instructions ? `\nCustom engineer instructions:\n${st.profile.instructions}` : ''),
+      );
+    }
     if (st.history.length) parts.unshift(`Earlier requests in this chat (already built):\n${st.history.map((h) => `- ${h}`).join('\n')}`);
     if (st.answers.length) parts.push(`Questions asked and the developer's answers:\n${st.answers.map((a) => `- ${a.q}\n  Answer: ${a.a}`).join('\n')}`);
     if (st.understanding) parts.push(`Understanding agreed: ${st.understanding}`);
@@ -820,6 +1074,8 @@ export class EngineerService {
       source: r.source,
       aiProvider: r.ai_provider ?? null,
       aiModel: r.ai_model ?? null,
+      profileId: r.profile_id ?? null,
+      profileName: r.profile_name ?? null,
       error: r.error,
       llmCalls: r.llm_calls,
       questions: r.status === 'awaiting_answer' ? st.pendingQuestions : [],

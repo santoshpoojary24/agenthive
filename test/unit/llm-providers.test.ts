@@ -168,4 +168,30 @@ describe('OpenAI-compatible AI providers', () => {
     assert.ok(!models.includes('gemini-3-pro-image-preview'));
     assert.ok(!models.includes('gemini-2.5-flash-native-audio-dialog'));
   });
+
+  it('steps down max_tokens on HTTP 400 when a model enforces a lower token ceiling', async () => {
+    const maxTokensSent: number[] = [];
+    const provider = new OpenAiCompatibleProvider(config('nvidia'), async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      maxTokensSent.push(body.max_tokens);
+      if (body.max_tokens > 8192) {
+        return new Response(JSON.stringify({ error: { message: 'max_tokens must be <= 8192' } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({
+        model: body.model,
+        choices: [{ message: { content: '<!DOCTYPE html><html><body>OK</body></html>' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 8 },
+      }), { status: 200 });
+    });
+
+    const result = await provider.generate({
+      system: 'Write HTML',
+      messages: [{ role: 'user', text: 'Landing page' }],
+      tier: 'smart',
+      maxOutputTokens: 24_000,
+    });
+
+    assert.deepEqual(maxTokensSent, [24_000, 8192]);
+    assert.match(result.text, /<!DOCTYPE html>/);
+  });
 });

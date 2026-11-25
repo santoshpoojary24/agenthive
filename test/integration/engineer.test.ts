@@ -441,3 +441,109 @@ describe('what the editor shares, and who may see it', () => {
     assert.equal((await owner.client.get(`${base(owner.wid)}/eng_doesnotexist`)).status, 404);
   });
 });
+
+describe('website building recovery and custom Engineer profiles', () => {
+  it('recovers Developer output when model returns fenced code, raw HTML, or unescaped JSON strings, and caps maxOutputTokens <= 8192', async () => {
+    resetTeam();
+    team.architect = [{
+      thinking: 'Build a clean three-file bakery website.',
+      summary: 'Sunrise Bakery website',
+      stack: 'HTML5, CSS3, Vanilla JS',
+      steps: ['Create index.html', 'Add styles.css', 'Add app.js'],
+      files: [
+        { path: 'index.html', purpose: 'Landing page HTML', kind: 'source' },
+        { path: 'styles.css', purpose: 'Responsive styles', kind: 'source' },
+        { path: 'app.js', purpose: 'Booking form interactivity', kind: 'source' },
+      ],
+      howToRun: 'Open index.html in any browser',
+      risks: [],
+    }];
+
+    const inner = h.llm.fallback;
+    h.llm.fallback = async (req, n) => {
+      if (/Your role: DEVELOPER/.test(req.system)) {
+        const user = req.messages[0]?.text ?? '';
+        const p = /Write this file now:\npath: (\S+)/.exec(user)?.[1] ?? '';
+        if (p === 'index.html') {
+          // Raw HTML directly without JSON wrapper (common LLM failure mode)
+          return '<!DOCTYPE html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>Sunrise Bakery</h1><script src="app.js"></script></body></html>';
+        }
+        if (p === 'styles.css') {
+          // Fenced CSS block instead of JSON
+          return 'Here is your stylesheet:\n```css\nbody { font-family: sans-serif; color: #1f2937; }\n```';
+        }
+        if (p === 'app.js') {
+          // Malformed JSON wrapper with unescaped newline inside content
+          return '{"thinking":"Added form listener","content":"document.addEventListener(\\"DOMContentLoaded\\", () => {\nconsole.log(\\"ready\\");\n});","notes":"No setup"}';
+        }
+      }
+      return inner(req, n);
+    };
+
+    const id = await start('Build a responsive website for Sunrise Bakery with a booking form');
+    await waitStatus(id, 'done', 25_000);
+
+    const devCalls = calls(/Your role: DEVELOPER/);
+    assert.equal(devCalls.length, 3);
+    assert.ok(devCalls.every((c) => (c.maxOutputTokens ?? 0) <= 8192), 'Developer calls stay within safe max_tokens ceiling');
+
+    const built = await files(id);
+    assert.match(built.find((f) => f.path === 'index.html')!.content, /<h1>Sunrise Bakery<\/h1>/);
+    assert.match(built.find((f) => f.path === 'styles.css')!.content, /font-family: sans-serif/);
+    assert.match(built.find((f) => f.path === 'app.js')!.content, /DOMContentLoaded/);
+  });
+
+  it('lets workspaces add, edit, use, and remove custom Engineers tailored to their work', async () => {
+    resetTeam();
+
+    // 1. Templates are listed
+    const list0 = await owner.client.get(`/api/w/${owner.wid}/engineer/profiles`);
+    assert.equal(list0.status, 200);
+    assert.ok(list0.body.templates.some((t: any) => t.id === 'tpl_website_studio'));
+
+    // 2. Create custom Engineer for the user's work
+    const created = await owner.client.post(`/api/w/${owner.wid}/engineer/profiles`, {
+      name: 'Clinic Website Studio',
+      specialty: 'Dental & Medical Clinic Websites',
+      description: 'Builds clinic websites with appointment booking',
+      stack: 'HTML5, Tailwind-style CSS, Vanilla JS',
+      instructions: 'Always include doctor bio section, opening hours table, and WhatsApp booking CTA.',
+      avatarColor: '#2F6FED',
+      aiProvider: 'nvidia',
+      aiModel: 'meta/llama-3.3-70b-instruct',
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const profId = created.body.profile.id;
+
+    // 3. Update custom Engineer
+    const patched = await owner.client.patch(`/api/w/${owner.wid}/engineer/profiles/${profId}`, {
+      specialty: 'Healthcare & Clinic Websites',
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.profile.specialty, 'Healthcare & Clinic Websites');
+
+    // 4. Start Engineer session using this custom profile -> inherits AI provider/model + injects work instructions
+    const sessRes = await owner.client.post(base(owner.wid), {
+      prompt: 'Build a dental clinic website with online appointment booking',
+      profileId: profId,
+    });
+    assert.equal(sessRes.status, 201, JSON.stringify(sessRes.body));
+    assert.equal(sessRes.body.session.profileId, profId);
+    assert.equal(sessRes.body.session.profileName, 'Clinic Website Studio');
+    assert.equal(sessRes.body.session.aiProvider, 'nvidia');
+    assert.equal(sessRes.body.session.aiModel, 'meta/llama-3.3-70b-instruct');
+
+    await waitStatus(sessRes.body.session.id, 'done', 25_000);
+    const analystPrompt = calls(/Your role: ANALYST/)[0]!.messages[0]!.text!;
+    assert.match(analystPrompt, /Clinic Website Studio/);
+    assert.match(analystPrompt, /WhatsApp booking CTA/);
+
+    // 5. Delete profile cleanly without breaking the completed session
+    const del = await owner.client.del(`/api/w/${owner.wid}/engineer/profiles/${profId}`);
+    assert.equal(del.status, 200);
+    const list1 = await owner.client.get(`/api/w/${owner.wid}/engineer/profiles`);
+    assert.equal(list1.body.profiles.length, 0);
+    const keptSession = await detail(sessRes.body.session.id);
+    assert.equal(keptSession.session.profileName, 'Clinic Website Studio');
+  });
+});

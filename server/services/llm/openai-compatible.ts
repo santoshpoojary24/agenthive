@@ -124,14 +124,19 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.name = provider.id;
   }
 
-  private buildBody(req: LlmRequest, model: string, opts: { includeResponseFormat: boolean; includeParallelToolCalls: boolean }): Record<string, unknown> {
+  private buildBody(
+    req: LlmRequest,
+    model: string,
+    opts: { includeResponseFormat: boolean; includeParallelToolCalls: boolean; maxTokensOverride?: number },
+  ): Record<string, unknown> {
     const extraSystemNote = !opts.includeResponseFormat && req.json ? 'Respond with valid JSON only.' : undefined;
     const body: Record<string, unknown> = {
       model,
       messages: openAiMessages(req.system, req.messages, extraSystemNote),
       temperature: req.temperature ?? 0.4,
     };
-    if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
+    const effectiveMaxTokens = opts.maxTokensOverride ?? req.maxOutputTokens;
+    if (effectiveMaxTokens !== undefined) body.max_tokens = effectiveMaxTokens;
     if (req.tools?.length) {
       body.tools = req.tools.map((tool) => ({
         type: 'function',
@@ -169,9 +174,19 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     let body = this.buildBody(req, targetModel, { includeResponseFormat: true, includeParallelToolCalls: true });
     let response = await this.postChat(body, timeoutMs);
 
-    // Some models (notably on NVIDIA NIM, Cohere, Blaze, xKiro) reject response_format or parallel_tool_calls with 400/422.
-    if (!response.ok && (response.status === 400 || response.status === 422) && (body.response_format || body.parallel_tool_calls !== undefined)) {
-      body = this.buildBody(req, targetModel, { includeResponseFormat: false, includeParallelToolCalls: false });
+    // Some models (notably on NVIDIA NIM, Cohere, Blaze, xKiro, Groq) reject response_format, parallel_tool_calls,
+    // or high max_tokens (e.g. > 8192 or > 4096) with 400/422. Step down cleanly when recoverable.
+    for (let retry = 0; retry < 2 && !response.ok && (response.status === 400 || response.status === 422); retry++) {
+      const currentMax = typeof body.max_tokens === 'number' ? body.max_tokens : undefined;
+      const canShrinkTokens = currentMax !== undefined && currentMax > 4096;
+      const hasFormatFlags = Boolean(body.response_format || body.parallel_tool_calls !== undefined);
+      if (!canShrinkTokens && !hasFormatFlags) break;
+      const nextMax = canShrinkTokens ? (currentMax! > 8192 ? 8192 : 4096) : currentMax;
+      body = this.buildBody(req, targetModel, {
+        includeResponseFormat: false,
+        includeParallelToolCalls: false,
+        maxTokensOverride: nextMax,
+      });
       response = await this.postChat(body, timeoutMs);
     }
 

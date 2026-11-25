@@ -14,7 +14,17 @@ const Context = z
   })
   .optional();
 const AiProvider = z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'Invalid AI provider ID');
-const Create = z.object({ prompt: z.string().min(3).max(8000), title: z.string().max(100).optional(), source: z.enum(['web', 'vscode']).optional(), context: Context, aiProvider: AiProvider.nullable().optional(), aiModel: z.string().trim().max(160).nullable().optional() });
+const Create = z.object({ prompt: z.string().min(3).max(8000), title: z.string().max(100).optional(), source: z.enum(['web', 'vscode']).optional(), context: Context, aiProvider: AiProvider.nullable().optional(), aiModel: z.string().trim().max(160).nullable().optional(), profileId: z.string().trim().max(64).nullable().optional() });
+const ProfileBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  specialty: z.string().trim().min(1).max(100),
+  description: z.string().max(500).optional(),
+  stack: z.string().max(200).optional(),
+  instructions: z.string().max(3000).optional(),
+  avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  aiProvider: AiProvider.nullable().optional(),
+  aiModel: z.string().trim().max(160).nullable().optional(),
+});
 const Answers = z.object({ answers: z.array(z.object({ id: z.string().max(40), answer: z.string().max(1000) })).max(8) });
 const Message = z.object({ text: z.string().min(2).max(8000) });
 const Poll = z.object({ after: z.coerce.number().int().min(0).default(0), wait: z.coerce.number().int().min(0).max(30).default(0) });
@@ -29,6 +39,20 @@ export function engineerRoutes(svc: Services, mw: ReturnType<typeof createAuthMi
   const member = mw.workspace('member');
   const costly = limitsFor(svc).costly;
   const actor = (req: any): Actor => ({ id: req.user.id, name: req.user.name, admin: req.ws.role === 'owner' || req.ws.role === 'admin' });
+
+  r.get('/engineer/profiles', member, (req, res) => res.json(svc.engineer.listProfiles(req.ws!.id)));
+  r.post('/engineer/profiles', member, (req, res) => {
+    const profile = svc.engineer.createProfile(req.ws!.id, actor(req), parse(ProfileBody, req.body));
+    res.status(201).json({ profile });
+  });
+  r.patch('/engineer/profiles/:profileId', member, (req, res) => {
+    const profile = svc.engineer.updateProfile(req.ws!.id, String(req.params.profileId), parse(ProfileBody.partial(), req.body));
+    res.json({ profile });
+  });
+  r.delete('/engineer/profiles/:profileId', member, (req, res) => {
+    svc.engineer.deleteProfile(req.ws!.id, String(req.params.profileId));
+    res.json({ ok: true });
+  });
 
   r.get('/engineer/sessions', member, (req, res) => res.json({ sessions: svc.engineer.list(req.ws!.id, req.user!.id) }));
 
