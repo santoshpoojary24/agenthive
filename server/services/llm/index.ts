@@ -11,7 +11,7 @@ import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
 import { discoverRemoteModels, staticModelsFor } from './models.ts';
 import { OpenAiCompatibleProvider } from './openai-compatible.ts';
-import { LlmError, type KeyDiagnosis, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type ProviderKeyDiagnosis, type Tier } from './types.ts';
+import { LlmError, type KeyDiagnosis, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type ProviderKeyDiagnosis, type RateLimitSnapshot, type Tier } from './types.ts';
 
 export * from './types.ts';
 
@@ -80,6 +80,7 @@ export class LlmGateway {
   private verifiedCatalog = new Map<string, { at: number; models: string[]; failedCount: number }>();
   private verifiedModels = new Map<string, string[]>();
   private coolingModels = new Map<string, number>();
+  private liveRateLimits = new Map<string, RateLimitSnapshot>();
   private factory: LlmProviderFactory;
   private readonly injectedFactory: boolean;
 
@@ -401,6 +402,7 @@ export class LlmGateway {
 
   async providerStatus(workspaceId: string) {
     const usage = new Map(this.usage.byProvider(workspaceId).map((row) => [row.provider, row]));
+    const budgetSummary = this.usage.summary(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const configs = new Map(resolved.map((p) => [p.id, p]));
     const preferred = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
@@ -429,10 +431,17 @@ export class LlmGateway {
           configured,
           isExternal: provider.isExternal,
           preferred: preferredProvider === id,
-          quota: configured ? await this.liveQuota(provider as AiProviderConfig) : { kind: 'not_configured' as const, message: 'Add a key in Render or below to enable this provider.' },
+          quota: configured
+            ? await this.liveQuota(provider as AiProviderConfig, stats)
+            : { kind: 'not_configured' as const, unit: 'tokens' as const, used: null, limit: null, remaining: null, percentUsed: null, message: 'Add a key in Render or below.' },
           usage: {
+            calls: stats?.calls ?? 0,
             tokensIn: stats?.tokensIn ?? 0,
             tokensOut: stats?.tokensOut ?? 0,
+            tokensTotal: (stats?.tokensIn ?? 0) + (stats?.tokensOut ?? 0),
+            todayCalls: stats?.todayCalls ?? 0,
+            todayTokens: stats?.todayTokens ?? 0,
+            todayCostUsd: stats?.todayCostUsd ?? 0,
             costUsd: stats?.costUsd ?? 0,
             unpricedCalls: stats?.unpricedCalls ?? 0,
           },
@@ -440,7 +449,19 @@ export class LlmGateway {
         };
       }),
     );
-    return { month: new Date().toISOString().slice(0, 7), preferredProvider, preferredModel, order, providers };
+    return {
+      month: new Date().toISOString().slice(0, 7),
+      fetchedAt: nowIso(),
+      budget: {
+        budgetUsd: budgetSummary.budgetUsd,
+        spentUsd: budgetSummary.spentUsd,
+        remainingUsd: budgetSummary.budgetUsd > 0 ? Math.max(0, budgetSummary.budgetUsd - budgetSummary.spentUsd) : null,
+      },
+      preferredProvider,
+      preferredModel,
+      order,
+      providers,
+    };
   }
 
   /** Probes candidate chat models on a provider and keeps ONLY models that actually respond successfully. */
@@ -631,45 +652,126 @@ export class LlmGateway {
     return (ready.length ? ready : [primaryModel]).slice(0, maxCount);
   }
 
-  private async liveQuota(provider: AiProviderConfig) {
+  private pctOf(used: number | undefined | null, limit: number | undefined | null): number | null {
+    if (used === undefined || used === null || !limit || limit <= 0) return null;
+    return Math.min(100, Math.round((used / limit) * 1000) / 10);
+  }
+
+  private async liveQuota(
+    provider: AiProviderConfig,
+    stats?: { tokensIn: number; tokensOut: number; costUsd: number; calls: number; todayTokens: number; todayCalls: number },
+  ) {
+    const trackedTokens = (stats?.tokensIn ?? 0) + (stats?.tokensOut ?? 0);
+    const snap = this.liveRateLimits.get(provider.id);
+    const freshSnap = snap && Date.now() - Date.parse(snap.capturedAt) < 30 * 60_000 ? snap : undefined;
+
     if (!provider.quotaEndpoint || !provider.apiKey) {
-      return { kind: 'not_supported' as const, message: 'Live quota is not available from this provider API. See the provider dashboard.' };
+      if (freshSnap && (freshSnap.limit !== undefined || freshSnap.remaining !== undefined)) {
+        const used = freshSnap.used ?? (freshSnap.limit !== undefined && freshSnap.remaining !== undefined ? Math.max(0, freshSnap.limit - freshSnap.remaining) : undefined);
+        return {
+          kind: 'rate_limit' as const,
+          unit: freshSnap.unit,
+          limit: freshSnap.limit ?? null,
+          remaining: freshSnap.remaining ?? null,
+          used: used ?? null,
+          percentUsed: this.pctOf(used, freshSnap.limit),
+          reset: freshSnap.reset ?? null,
+          capturedAt: freshSnap.capturedAt,
+          message: 'Live quota from upstream API headers.',
+        };
+      }
+      return {
+        kind: 'tracked' as const,
+        unit: 'tokens' as const,
+        limit: null,
+        remaining: null,
+        used: trackedTokens,
+        percentUsed: null,
+        message: 'Tracked from workspace calls (provider API does not expose balance).',
+      };
     }
+
     const url = provider.quotaEndpoint === 'openrouter'
       ? `${provider.baseUrl}/key`
       : `${provider.baseUrl}/usage`;
     let response: Response;
     try {
       response = await this.fetcher(url, {
-        headers: {         authorization: `Bearer ${provider.apiKey}`, accept: 'application/json' },
+        headers: { authorization: `Bearer ${provider.apiKey}`, accept: 'application/json' },
         signal: AbortSignal.timeout(5000),
       });
     } catch {
-      return { kind: 'error' as const, message: 'Could not reach the provider quota endpoint.' };
+      return {
+        kind: 'error' as const,
+        unit: provider.quotaEndpoint === 'openrouter' ? ('USD' as const) : ('tokens' as const),
+        limit: null,
+        remaining: null,
+        used: provider.quotaEndpoint === 'openrouter' ? (stats?.costUsd ?? 0) : trackedTokens,
+        percentUsed: null,
+        message: 'Could not reach provider quota endpoint.',
+      };
     }
-    if (!response.ok) return { kind: 'error' as const, message: `Quota endpoint returned HTTP ${response.status}.` };
+    if (!response.ok) {
+      return {
+        kind: 'error' as const,
+        unit: provider.quotaEndpoint === 'openrouter' ? ('USD' as const) : ('tokens' as const),
+        limit: null,
+        remaining: null,
+        used: provider.quotaEndpoint === 'openrouter' ? (stats?.costUsd ?? 0) : trackedTokens,
+        percentUsed: null,
+        message: `Quota endpoint returned HTTP ${response.status}.`,
+      };
+    }
     let payload: Record<string, unknown>;
     try {
       payload = (await response.json()) as Record<string, unknown>;
     } catch {
-      return { kind: 'error' as const, message: 'Provider returned an unreadable quota response.' };
+      return {
+        kind: 'error' as const,
+        unit: provider.quotaEndpoint === 'openrouter' ? ('USD' as const) : ('tokens' as const),
+        limit: null,
+        remaining: null,
+        used: provider.quotaEndpoint === 'openrouter' ? (stats?.costUsd ?? 0) : trackedTokens,
+        percentUsed: null,
+        message: 'Provider returned an unreadable quota response.',
+      };
     }
     const data = payload.data && typeof payload.data === 'object' ? (payload.data as Record<string, unknown>) : payload;
     if (provider.quotaEndpoint === 'openrouter') {
       const limit = this.finiteNumber(data.limit);
       const remaining = this.finiteNumber(data.limit_remaining);
-      return limit !== undefined || remaining !== undefined
-        ? { kind: 'credits' as const, unit: 'USD', limit: limit ?? null, remaining: remaining ?? null, message: 'OpenRouter reports key credit limits in USD.' }
-        : { kind: 'not_reported' as const, message: 'OpenRouter did not report a credit limit for this key.' };
+      const used = this.finiteNumber(data.usage) ?? (limit !== undefined && remaining !== undefined ? Math.max(0, limit - remaining) : stats?.costUsd);
+      return limit !== undefined || remaining !== undefined || used !== undefined
+        ? {
+            kind: 'credits' as const,
+            unit: 'USD' as const,
+            limit: limit ?? null,
+            remaining: remaining ?? null,
+            used: used ?? null,
+            percentUsed: this.pctOf(used, limit),
+            capturedAt: nowIso(),
+            message: 'OpenRouter live key credits in USD.',
+          }
+        : { kind: 'not_reported' as const, unit: 'USD' as const, limit: null, remaining: null, used: stats?.costUsd ?? 0, percentUsed: null, message: 'OpenRouter did not report a credit limit.' };
     }
     const free = data.free_tokens && typeof data.free_tokens === 'object' ? (data.free_tokens as Record<string, unknown>) : data;
     const limit = this.firstNumber(free, ['limit_per_day', 'daily_limit']);
     const remaining = this.firstNumber(free, ['remaining_today', 'remaining_tokens']);
     const used = this.firstNumber(free, ['used_today']);
     const reportedRemaining = remaining ?? (limit !== undefined && used !== undefined ? Math.max(0, limit - used) : undefined);
+    const reportedUsed = used ?? (limit !== undefined && reportedRemaining !== undefined ? Math.max(0, limit - reportedRemaining) : undefined);
     return limit !== undefined || reportedRemaining !== undefined
-      ? { kind: 'quota' as const, unit: 'tokens', limit: limit ?? null, remaining: reportedRemaining ?? null, message: 'xKiro reports its daily token quota.' }
-      : { kind: 'not_reported' as const, message: 'xKiro did not include token totals in its quota response.' };
+      ? {
+          kind: 'quota' as const,
+          unit: 'tokens' as const,
+          limit: limit ?? null,
+          remaining: reportedRemaining ?? null,
+          used: reportedUsed ?? null,
+          percentUsed: this.pctOf(reportedUsed, limit),
+          capturedAt: nowIso(),
+          message: 'xKiro live daily token quota.',
+        }
+      : { kind: 'not_reported' as const, unit: 'tokens' as const, limit: null, remaining: null, used: trackedTokens, percentUsed: null, message: 'xKiro did not include token totals.' };
   }
 
   private finiteNumber(value: unknown): number | undefined {
@@ -1135,6 +1237,7 @@ export class LlmGateway {
 
       if (!isAdhoc) {
         this.markModelWorking(provider.id, chosenModel);
+        if (res.rateLimit) this.liveRateLimits.set(provider.id, res.rateLimit);
         this.usage.record({
           workspaceId,
           purpose: 'playground',
@@ -1219,6 +1322,7 @@ export class LlmGateway {
       if (res && routedVia) break;
     }
     if (!res || !routedVia) throw lastError ?? new LlmError('No configured AI provider could answer.', 'unavailable');
+    if (res.rateLimit) this.liveRateLimits.set(routedVia, res.rateLimit);
     const costUsd = this.usage.record({
       workspaceId: meta.workspaceId,
       agentId: meta.agentId,

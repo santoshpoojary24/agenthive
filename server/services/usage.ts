@@ -46,6 +46,10 @@ const monthStart = () => {
   const d = new Date();
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
 };
+const dayStart = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+};
 
 export class UsageService {
   constructor(private readonly db: Db, private readonly notifications: NotificationService) {}
@@ -167,18 +171,43 @@ export class UsageService {
   }
 
   byProvider(workspaceId: string) {
-    return this.db.all<{ provider: string; tokens_in: number; tokens_out: number; cost_usd: number; unpriced_calls: number }>(
-      `SELECT provider, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
-              SUM(cost_usd) AS cost_usd, SUM(CASE WHEN cost_known = 0 THEN 1 ELSE 0 END) AS unpriced_calls
+    const today = dayStart();
+    return this.db.all<{
+      provider: string;
+      calls: number;
+      tokens_in: number;
+      tokens_out: number;
+      cost_usd: number;
+      unpriced_calls: number;
+      today_calls: number;
+      today_tokens: number;
+      today_cost_usd: number;
+    }>(
+      `SELECT provider,
+              COUNT(*) AS calls,
+              SUM(tokens_in) AS tokens_in,
+              SUM(tokens_out) AS tokens_out,
+              SUM(cost_usd) AS cost_usd,
+              SUM(CASE WHEN cost_known = 0 THEN 1 ELSE 0 END) AS unpriced_calls,
+              SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today_calls,
+              SUM(CASE WHEN created_at >= ? THEN tokens_in + tokens_out ELSE 0 END) AS today_tokens,
+              SUM(CASE WHEN created_at >= ? THEN cost_usd ELSE 0 END) AS today_cost_usd
        FROM usage_ledger WHERE workspace_id = ? AND created_at >= ? GROUP BY provider`,
+      today,
+      today,
+      today,
       workspaceId,
       monthStart(),
     ).map((row) => ({
       provider: row.provider,
+      calls: row.calls,
       tokensIn: row.tokens_in,
       tokensOut: row.tokens_out,
       costUsd: row.cost_usd,
       unpricedCalls: row.unpriced_calls,
+      todayCalls: row.today_calls,
+      todayTokens: row.today_tokens,
+      todayCostUsd: row.today_cost_usd,
     }));
   }
 }

@@ -37,6 +37,15 @@ export interface LlmRequest {
   maxOutputTokens?: number;
 }
 
+export interface RateLimitSnapshot {
+  limit?: number;
+  remaining?: number;
+  used?: number;
+  unit: 'requests' | 'tokens';
+  reset?: string;
+  capturedAt: string;
+}
+
 export interface LlmResponse {
   text: string;
   toolCalls: ToolCall[];
@@ -45,6 +54,8 @@ export interface LlmResponse {
   provider?: string;
   /** Provider-reported USD charge, when the upstream response includes one. */
   costUsd?: number;
+  /** Live quota/rate-limit headers captured from the upstream API response. */
+  rateLimit?: RateLimitSnapshot;
   raw?: unknown;
   finishReason?: string;
 }

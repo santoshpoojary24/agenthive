@@ -71,12 +71,21 @@ describe('AI provider settings', () => {
   });
   after(async () => h.close());
 
-  it('returns quota and usage metadata without exposing server keys', async () => {
+  it('returns real-time quota (used, remaining, limit) and usage metadata without exposing server keys', async () => {
     const response = await client.get(w('/ai/providers'));
     assert.equal(response.status, 200);
+    assert.ok(response.body.fetchedAt);
     const providers = response.body.providers;
-    assert.equal(providers.find((p: any) => p.id === 'openrouter').quota.remaining, 3.25);
-    assert.equal(providers.find((p: any) => p.id === 'xkiro').quota.remaining, 4_750_000);
+    const or = providers.find((p: any) => p.id === 'openrouter');
+    assert.equal(or.quota.limit, 10);
+    assert.equal(or.quota.remaining, 3.25);
+    assert.equal(or.quota.used, 6.75);
+    assert.equal(or.quota.percentUsed, 67.5);
+    const xk = providers.find((p: any) => p.id === 'xkiro');
+    assert.equal(xk.quota.limit, 5_000_000);
+    assert.equal(xk.quota.remaining, 4_750_000);
+    assert.equal(xk.quota.used, 250_000);
+    assert.equal(xk.quota.percentUsed, 5);
     const serialized = JSON.stringify(response.body);
     assert.doesNotMatch(serialized, /google-secret-for-test|openrouter-secret-for-test|xkiro-secret-for-test/);
   });
@@ -476,7 +485,14 @@ describe('working-only models, external API keys & Playground', () => {
               finish_reason: 'stop',
             }],
             usage: { prompt_tokens: 9, completion_tokens: 6 },
-          }), { status: 200 });
+          }), {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'x-ratelimit-limit-requests': '100',
+              'x-ratelimit-remaining-requests': '92',
+            },
+          });
         }
         throw new Error(`Unexpected request: ${url}`);
       },
@@ -549,6 +565,18 @@ describe('working-only models, external API keys & Playground', () => {
       );
       assert.equal(routed.provider, 'groq');
       assert.equal(routed.model, 'llama-3.3-70b-versatile');
+
+      // 4b. Real-time quota endpoint reflects captured live headers & usage stats immediately
+      const statusLive = await client.get(w('/ai/providers'));
+      assert.equal(statusLive.status, 200);
+      const groqStatus = statusLive.body.providers.find((p: any) => p.id === 'groq');
+      assert.equal(groqStatus.quota.kind, 'rate_limit');
+      assert.equal(groqStatus.quota.used, 8);
+      assert.equal(groqStatus.quota.remaining, 92);
+      assert.equal(groqStatus.quota.limit, 100);
+      assert.equal(groqStatus.quota.percentUsed, 8);
+      assert.equal(groqStatus.usage.calls, 1);
+      assert.equal(groqStatus.usage.todayCalls, 1);
 
       // 5. Playground probes an ad-hoc external key before saving
       const probe = await client.post(w('/ai/playground/probe'), {

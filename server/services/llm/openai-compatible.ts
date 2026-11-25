@@ -3,7 +3,7 @@ import { redactString } from '../../lib/logger.ts';
 import { parseJsonLoose } from '../../lib/rows.ts';
 import type { AiProviderConfig } from '../../config.ts';
 import type { Fetcher } from '../../lib/http.ts';
-import type { LlmMessage, LlmProvider, LlmRequest, LlmResponse, ToolCall } from './types.ts';
+import type { LlmMessage, LlmProvider, LlmRequest, LlmResponse, RateLimitSnapshot, ToolCall } from './types.ts';
 import { LlmError } from './types.ts';
 
 function openAiMessages(system: string, messages: LlmMessage[], extraSystemNote?: string): Record<string, unknown>[] {
@@ -111,6 +111,44 @@ function extractErrorDetail(raw: string, secret?: string): string {
   }
   const clean = redactString(msg.replace(/\s+/g, ' ').trim()).slice(0, 220);
   return secret ? clean.split(secret).join('[REDACTED]') : clean;
+}
+
+function parseNumHeader(headers: Headers | undefined, name: string): number | undefined {
+  const raw = headers?.get?.(name);
+  if (!raw || !raw.trim()) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+function extractRateLimits(headers?: Headers): RateLimitSnapshot | undefined {
+  if (!headers || typeof headers.get !== 'function') return undefined;
+  const tokLim = parseNumHeader(headers, 'x-ratelimit-limit-tokens');
+  const tokRem = parseNumHeader(headers, 'x-ratelimit-remaining-tokens');
+  if (tokLim !== undefined || tokRem !== undefined) {
+    return {
+      unit: 'tokens',
+      ...(tokLim !== undefined ? { limit: tokLim } : {}),
+      ...(tokRem !== undefined ? { remaining: tokRem } : {}),
+      ...(tokLim !== undefined && tokRem !== undefined ? { used: Math.max(0, tokLim - tokRem) } : {}),
+      ...(headers.get('x-ratelimit-reset-tokens') ? { reset: headers.get('x-ratelimit-reset-tokens')! } : {}),
+      capturedAt: new Date().toISOString(),
+    };
+  }
+  const reqLim = parseNumHeader(headers, 'x-ratelimit-limit-requests') ?? parseNumHeader(headers, 'ratelimit-limit');
+  const reqRem = parseNumHeader(headers, 'x-ratelimit-remaining-requests') ?? parseNumHeader(headers, 'ratelimit-remaining');
+  if (reqLim !== undefined || reqRem !== undefined) {
+    return {
+      unit: 'requests',
+      ...(reqLim !== undefined ? { limit: reqLim } : {}),
+      ...(reqRem !== undefined ? { remaining: reqRem } : {}),
+      ...(reqLim !== undefined && reqRem !== undefined ? { used: Math.max(0, reqLim - reqRem) } : {}),
+      ...(headers.get('x-ratelimit-reset-requests') || headers.get('ratelimit-reset')
+        ? { reset: (headers.get('x-ratelimit-reset-requests') || headers.get('ratelimit-reset'))! }
+        : {}),
+      capturedAt: new Date().toISOString(),
+    };
+  }
+  return undefined;
 }
 
 export class OpenAiCompatibleProvider implements LlmProvider {
@@ -224,6 +262,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const usage = asRecord(data.usage);
     const costValue = this.provider.id === 'openrouter' ? usage?.cost ?? data.cost : undefined;
     const cost = typeof costValue === 'number' || typeof costValue === 'string' ? Number(costValue) : Number.NaN;
+    const rateLimit = extractRateLimits(response.headers);
     return {
       text,
       toolCalls,
@@ -231,6 +270,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       model: typeof data.model === 'string' ? data.model : targetModel,
       provider: this.provider.id,
       ...(Number.isFinite(cost) && cost >= 0 ? { costUsd: cost } : {}),
+      ...(rateLimit ? { rateLimit } : {}),
       finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined,
     };
   }
