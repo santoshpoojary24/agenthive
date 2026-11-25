@@ -6,9 +6,9 @@ import { Button, CopyButton, Input, Notice, Spinner } from '../../ui/kit';
 import { useToast } from '../../ui/toast';
 import { ROLE_COLOR } from './Blocks';
 
-/** The five roles, with the one that is working lit up. */
-export function RoleStrip({ stage, status }: { stage: EngStage; status: EngStatus }) {
-  const active = activeRole(stage, status);
+/** The roles in the team, with the one that is working lit up. */
+export function RoleStrip({ stage, status, activityBy }: { stage: EngStage; status: EngStatus; activityBy?: string | null }) {
+  const active = activeRole(stage, status, activityBy);
   const doneAll = status === 'done';
   return (
     <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" aria-label="The team" data-testid="eng-roles">
@@ -16,7 +16,13 @@ export function RoleStrip({ stage, status }: { stage: EngStage; status: EngStatu
         const on = r === active;
         return (
           <li key={r} className="flex items-center gap-1.5" aria-current={on ? 'step' : undefined}>
-            <span className={clsx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors', on ? 'border-transparent text-white' : doneAll ? 'border-line bg-panel2 text-ink' : 'border-line bg-panel text-muted')} style={on ? { background: ROLE_COLOR[r] } : undefined}>
+            <span
+              data-testid="eng-role-pill"
+              data-role-name={r}
+              data-active={on ? 'true' : 'false'}
+              className={clsx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors', on ? 'border-transparent text-white shadow-sm' : doneAll ? 'border-line bg-panel2 text-ink' : 'border-line bg-panel text-muted')}
+              style={on ? { background: ROLE_COLOR[r] } : undefined}
+            >
               {on && <Spinner className="size-3" />}
               {r}
             </span>

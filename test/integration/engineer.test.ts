@@ -28,6 +28,7 @@ const PASS = { thinking: 'Reads well and the imports match.', verdict: 'pass', s
 
 /** The pretend team. Each field can be replaced per test; arrays are consumed in order, then the last default is used. */
 interface Team {
+  manager: any[];
   analyst: any[];
   architect: any[];
   reviewer: any[];
@@ -37,11 +38,12 @@ interface Team {
 let team: Team;
 const resetTeam = () => {
   h.llm.reset();
-  team = { analyst: [], architect: [], reviewer: [], code: (p) => `export const file = '${p}';` };
+  team = { manager: [], analyst: [], architect: [], reviewer: [], code: (p) => `export const file = '${p}';` };
   h.llm.fallback = async (req) => {
     if (team.gate) await team.gate;
     const sys = req.system;
     const user = req.messages[0]?.text ?? '';
+    if (/Your role: MANAGER/.test(sys)) return JSON.stringify(team.manager.shift() ?? { thinking: 'Build request received.', message: 'Routing to the team.', startBuild: true });
     if (/Your role: ANALYST/.test(sys)) return JSON.stringify(team.analyst.shift() ?? READY);
     if (/Your role: ARCHITECT/.test(sys)) return JSON.stringify(team.architect.shift() ?? PLAN);
     if (/Your role: REVIEWER/.test(sys)) return JSON.stringify(team.reviewer.shift() ?? PASS);
@@ -100,7 +102,7 @@ describe('a build from start to finish', () => {
 
     const evs = await allEvents(id);
     const who = (kind: string) => evs.filter((e) => e.kind === kind).map((e) => e.agent);
-    assert.deepEqual(new Set(who('thinking')), new Set(['Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer']));
+    assert.deepEqual(new Set(who('thinking')), new Set(['Manager', 'Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer']));
     assert.equal(evs[0].kind, 'user');
     assert.ok(evs.some((e) => e.kind === 'status' && e.agent === 'Architect'));
     const plan = evs.find((e) => e.kind === 'plan');
@@ -139,7 +141,7 @@ describe('a build from start to finish', () => {
     const id = await start();
     await waitStatus(id, 'done');
     const after = h.svc.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_ledger WHERE workspace_id = ? AND purpose LIKE 'engineer.%'`, owner.wid)!.n;
-    assert.equal(after - before, 1 + 1 + 3 + 1, 'analyst, architect, three files, reviewer');
+    assert.equal(after - before, 1 + 1 + 1 + 3 + 1, 'manager, analyst, architect, three files, reviewer');
     assert.match(h.llm.calls.find((c) => /Your role: ARCHITECT/.test(c.system))!.system, /Never use \.env files/);
     assert.ok(h.llm.calls.every((c) => c.json?.schema), 'every step asks for structured JSON');
   });
@@ -631,5 +633,51 @@ describe('website building recovery and custom Engineer profiles', () => {
 
     const outsiderZip = await stranger.client.raw('GET', `${base(owner.wid)}/${id}/zip`);
     assert.equal(outsiderZip.status, 404);
+  });
+
+  it('has Manager reply directly to conversational greetings ("hi") without triggering Analyst/Developer/Tester, then builds when asked later', async () => {
+    resetTeam();
+    team.manager = [
+      {
+        thinking: 'Pure greeting; no code requested.',
+        message: 'Hi! I am your AI Engineering Manager. Tell me what website, app, or tool you would like us to build.',
+        startBuild: false,
+      },
+    ];
+    const id = await start('hi');
+    const firstDone = await waitStatus(id, 'done', 20_000);
+    assert.equal(firstDone.session.stage, 'done');
+    assert.equal(firstDone.files.length, 0);
+    assert.equal(calls(/Your role: MANAGER/).length, 1);
+    assert.equal(calls(/Your role: ANALYST/).length, 0, 'greeting must not trigger Analyst');
+    assert.equal(calls(/Your role: ARCHITECT/).length, 0, 'greeting must not trigger Architect');
+    assert.equal(calls(/Your role: DEVELOPER/).length, 0, 'greeting must not trigger Developer');
+    assert.equal(calls(/Your role: TESTER/).length, 0, 'greeting must not trigger Tester');
+    assert.equal(calls(/Your role: REVIEWER/).length, 0, 'greeting must not trigger Reviewer');
+
+    const evs1 = await allEvents(id);
+    const mgrReply = evs1.find((e) => e.agent === 'Manager' && e.kind === 'message');
+    assert.ok(mgrReply);
+    assert.match(mgrReply.text, /Engineering Manager/);
+    assert.equal(mgrReply.data?.conversational, true);
+
+    // Follow up in the same chat with an actual build request -> goes through Analyst -> Architect -> Developer -> Tester -> Reviewer
+    team.manager = [{ thinking: 'Build requested now.', message: 'Routing to engineering team.', startBuild: true }];
+    const buildMsg = await owner.client.post(`${base(owner.wid)}/${id}/messages`, { text: 'Now build the slugify helper with tests' });
+    assert.equal(buildMsg.status, 200);
+    const secondDone = await waitStatus(id, 'done', 25_000);
+    assert.equal(secondDone.session.stage, 'done');
+    assert.equal(secondDone.files.length, 3);
+    assert.equal(calls(/Your role: ANALYST/).length, 1);
+    assert.equal(calls(/Your role: TESTER/).length, 1);
+
+    // Conversational question after files exist -> Manager replies directly using file summary without rebuilding
+    team.manager = [{ thinking: 'Question about existing files.', message: 'We created src/slug.ts, test/slug.test.ts, and README.md.', startBuild: false }];
+    const devCallsBefore = calls(/Your role: DEVELOPER/).length;
+    const chatFollowup = await owner.client.post(`${base(owner.wid)}/${id}/messages`, { text: 'Thanks! What files did you create?' });
+    assert.equal(chatFollowup.status, 200);
+    await waitStatus(id, 'done', 20_000);
+    assert.equal(calls(/Your role: DEVELOPER/).length, devCallsBefore, 'conversational follow-up must not rebuild files');
+    assert.match(calls(/Your role: MANAGER/).at(-1)!.messages[0]!.text!, /src\/slug\.ts/);
   });
 });

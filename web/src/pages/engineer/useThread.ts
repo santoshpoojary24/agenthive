@@ -48,7 +48,27 @@ export function useThread(sid: string) {
 
   useEffect(() => {
     let dead = false;
-    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    let wakeSleep: (() => void) | null = null;
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(t);
+          wakeSleep = null;
+          resolve();
+        };
+        const t = setTimeout(finish, ms);
+        wakeSleep = finish;
+      });
+    const onVisible = () => {
+      if (dead || document.visibilityState !== 'visible') return;
+      // Returning from another browser tab: immediately wake any backoff sleep and sync state.
+      wakeSleep?.();
+      if (isLive(known.current.status)) void refresh().catch(() => {});
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+
     void (async () => {
       let fails = 0;
       let first = after.current === 0;
@@ -87,6 +107,10 @@ export function useThread(sid: string) {
     })();
     return () => {
       dead = true;
+      wakeSleep?.();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
     };
   }, [api, sid, tick, refresh]);
 

@@ -49,6 +49,7 @@ describe('the AI Engineer chat model (web)', () => {
   });
 
   it('says in plain words where the chat is', () => {
+    assert.equal(statusLabel({ status: 'running', stage: 'manager' }), 'Manager replying');
     assert.equal(statusLabel({ status: 'awaiting_answer', stage: 'clarify' }), 'Needs your answers');
     assert.equal(statusLabel({ status: 'running', stage: 'code' }), 'Writing code');
     assert.equal(statusLabel({ status: 'failed', stage: 'code' }), 'Stopped');
@@ -57,8 +58,10 @@ describe('the AI Engineer chat model (web)', () => {
     assert.equal(isLive('awaiting_answer'), true);
     assert.equal(isLive('done'), false);
     assert.equal(isLive(undefined), false);
+    assert.equal(activeRole('manager', 'running'), 'Manager');
     assert.equal(activeRole('plan', 'running'), 'Architect');
     assert.equal(activeRole('plan', 'done'), null);
+    assert.equal(activeRole('code', 'running', 'Tester'), 'Tester');
     assert.equal(activeRole('fix', 'running'), 'Developer');
   });
 

@@ -4,11 +4,12 @@ import { useWs } from '../../lib/session';
 import { errorText } from '../../lib/api';
 import { useInvalidate, useWQuery } from '../../lib/query';
 import { filesTouched, isLive, liveActivity, statusLabel, type EngFile, type EngSession } from '../../lib/engineer';
-import { Button, ErrorState, Loading, Notice, Pill, Spinner } from '../../ui/kit';
+import { Button, ErrorState, Loading, Notice, Pill } from '../../ui/kit';
 import { useToast } from '../../ui/toast';
 import { Composer } from '../assistant/Chat';
 import { Transcript } from './Blocks';
 import { FilesPanel, QuestionsForm, RoleStrip } from './Panels';
+import { StageAnimation } from './Animations';
 import { useThread } from './useThread';
 
 const TONE = { running: 'brand', awaiting_answer: 'signal', done: 'ok', failed: 'danger', cancelled: 'neutral' } as const;
@@ -55,6 +56,14 @@ export function Thread({ sid }: { sid: string }) {
     return undefined;
   }, [t.events]);
 
+  const plannedCount = useMemo(() => {
+    for (let i = t.events.length - 1; i >= 0; i--) {
+      const files = t.events[i]!.data?.plan?.files;
+      if (Array.isArray(files)) return files.length;
+    }
+    return 0;
+  }, [t.events]);
+
   if (t.error) return <div className="p-6"><ErrorState error={t.error} /></div>;
   if (!s) return <Loading />;
   const steer = s.mine || can('admin');
@@ -90,7 +99,7 @@ export function Thread({ sid }: { sid: string }) {
           {s.profileName && <Pill tone="brand">{s.profileName}</Pill>}
           {s.source === 'vscode' && <Pill tone="neutral">From VS Code</Pill>}
         </div>
-        <RoleStrip stage={s.stage} status={s.status} />
+        <RoleStrip stage={s.stage} status={s.status} activityBy={activityBy} />
       </div>
 
       <div
@@ -104,13 +113,14 @@ export function Thread({ sid }: { sid: string }) {
       >
         <div className="mx-auto max-w-3xl space-y-5">
           <Transcript events={t.events} onOpenFile={(p) => setOpenFile(p)} />
-
-          {live && s.status === 'running' && (
-            <div className="flex items-center gap-2.5 text-sm text-muted" role="status" aria-live="polite" data-testid="eng-live">
-              <Spinner className="size-4" />
-              <span>{activity ? `${activityBy ?? 'Team'}: ${activity}` : 'Working…'}</span>
-            </div>
-          )}
+          <StageAnimation
+            stage={s.stage}
+            status={s.status}
+            activity={activity}
+            activityBy={activityBy}
+            filesCount={t.files.length}
+            plannedCount={plannedCount}
+          />
 
           {s.status === 'awaiting_answer' &&
             (steer ? (

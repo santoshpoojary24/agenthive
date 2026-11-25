@@ -10,10 +10,10 @@ import type { LlmGateway } from '../llm/index.ts';
 import { LlmError, type Tier } from '../llm/types.ts';
 import { isRetryable, type JobQueue } from '../queue.ts';
 import { MAX_FILE_BYTES, MAX_SESSION_BYTES, MAX_SESSION_FILES, safeRelPath } from './paths.ts';
-import { ANALYST, ARCHITECT, DEVELOPER, ENGINEER_PROFILE_TEMPLATES, FIXER, REVIEWER, SCHEMAS, TESTER, type EngineerProfileTemplate, type Role } from './prompts.ts';
+import { ANALYST, ARCHITECT, DEVELOPER, ENGINEER_PROFILE_TEMPLATES, FIXER, MANAGER, REVIEWER, SCHEMAS, TESTER, type EngineerProfileTemplate, type Role } from './prompts.ts';
 
 export type Status = 'running' | 'awaiting_answer' | 'done' | 'failed' | 'cancelled';
-export type Stage = 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
+export type Stage = 'manager' | 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
 type Speaker = Role | 'You' | 'System';
 type EventKind = 'user' | 'status' | 'thinking' | 'message' | 'question' | 'plan' | 'file' | 'review' | 'done' | 'error';
 
@@ -354,7 +354,7 @@ export class EngineerService {
     input: { prompt: string; title?: string; source?: 'web' | 'vscode'; context?: unknown; aiProvider?: string | null; aiModel?: string | null; profileId?: string | null },
   ): ReturnType<EngineerService['view']> {
     const prompt = input.prompt.trim();
-    if (prompt.length < 3) throw badRequest('Tell the team what you want to build.');
+    if (prompt.length < 2) throw badRequest('Tell the team what you want to build.');
     if (prompt.length > 8000) throw badRequest('That is too long. Keep it under 8000 characters; you can add detail in follow-up messages.');
     this.assertCapacity(workspaceId);
     const resolvedProfile = this.resolveProfile(workspaceId, input.profileId);
@@ -366,7 +366,7 @@ export class EngineerService {
     this.db.tx(() => {
       this.db.run(
         `INSERT INTO engineer_sessions (id, workspace_id, user_id, title, status, stage, step_seq, turn, state_json, context_json, source, ai_provider, ai_model, profile_id, profile_name, created_at, updated_at)
-         VALUES (?,?,?,?,'running','clarify',0,1,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,'running','manager',0,1,?,?,?,?,?,?,?,?,?)`,
         id,
         workspaceId,
         actor.id,
@@ -445,7 +445,7 @@ export class EngineerService {
     const turn = s.turn + 1;
     const ok = this.db.tx(() => {
       const r = this.db.run(
-        `UPDATE engineer_sessions SET status = 'running', stage = 'plan', turn = ?, state_json = ?, error = NULL, step_seq = step_seq + 1, updated_at = ? WHERE id = ? AND status IN ('done','failed','cancelled')`,
+        `UPDATE engineer_sessions SET status = 'running', stage = 'manager', turn = ?, state_json = ?, error = NULL, step_seq = step_seq + 1, updated_at = ? WHERE id = ? AND status IN ('done','failed','cancelled')`,
         turn,
         toJson(st),
         nowIso(),
@@ -586,6 +586,8 @@ export class EngineerService {
   private async advance(s: SessionRow): Promise<void> {
     const st = this.state(s);
     switch (s.stage) {
+      case 'manager':
+        return this.doManager(s, st);
       case 'clarify':
         return this.doClarify(s, st);
       case 'plan':
@@ -599,6 +601,25 @@ export class EngineerService {
       default:
         return;
     }
+  }
+
+  private async doManager(s: SessionRow, st: State): Promise<void> {
+    this.say(s, 'Manager', 'status', 'Reading your message…');
+    const existing = this.fileRows(s.id);
+    const filesSummary = existing.length
+      ? `Files already built in this chat:\n${existing.map((f) => `- ${f.path}${f.purpose ? `: ${f.purpose}` : ''}`).join('\n')}`
+      : '';
+    const user = [this.brief(st), filesSummary, this.contextBlock(s)].filter(Boolean).join('\n\n');
+    const { data, calls } = await this.ask(s, 'Manager', 'balanced', MANAGER, user, SCHEMAS.manager, 1500);
+    const evs: Ev[] = this.thinking('Manager', data);
+    if (data.startBuild === true) {
+      const nextStage: Stage = existing.length > 0 ? 'plan' : 'clarify';
+      this.commit(s, { st, stage: nextStage, events: evs, calls });
+      return;
+    }
+    const reply = clip(data.message, 2000).trim() || "Hi! I'm your AgentHive AI Engineering Manager. Chat with me anytime, or tell me what website, app, or tool you want the team to build!";
+    evs.push({ agent: 'Manager', kind: 'message', text: reply, data: { conversational: true } });
+    this.commit(s, { st, stage: 'done', status: 'done', events: evs, calls });
   }
 
   private async doClarify(s: SessionRow, st: State): Promise<void> {

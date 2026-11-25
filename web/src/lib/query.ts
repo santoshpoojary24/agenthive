@@ -4,10 +4,10 @@ import { errorText } from './api';
 import { useToast } from '../ui/toast';
 
 /** Read something from the current workspace. The key is the API path, so mutations can invalidate by prefix. */
-export function useWQuery<T = any>(path: string, opts: Partial<UseQueryOptions<T>> & { poll?: number } = {}) {
+export function useWQuery<T = any>(path: string, opts: Partial<UseQueryOptions<T>> & { poll?: number | ((q: any) => number | false) } = {}) {
   const { wid, api } = useWs();
   const { poll, ...rest } = opts;
-  return useQuery<T>({ queryKey: ['w', wid, path], queryFn: () => api.get<T>(path), refetchInterval: poll, ...(rest as any) });
+  return useQuery<T>({ queryKey: ['w', wid, path], queryFn: () => api.get<T>(path), refetchInterval: poll as any, ...(rest as any) });
 }
 
 export function useInvalidate() {

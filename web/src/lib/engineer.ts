@@ -2,7 +2,7 @@
 // The contract is docs/ENGINEER_API.md.
 
 export type EngStatus = 'running' | 'awaiting_answer' | 'done' | 'failed' | 'cancelled';
-export type EngStage = 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
+export type EngStage = 'manager' | 'clarify' | 'plan' | 'code' | 'review' | 'fix' | 'done';
 
 export interface EngQuestion {
   id: string;
@@ -149,18 +149,19 @@ export function statusLabel(s: Pick<EngSession, 'status' | 'stage'>): string {
       return 'Cancelled';
     default:
       return (
-        { clarify: 'Understanding the request', plan: 'Planning', code: 'Writing code', review: 'Reviewing', fix: 'Fixing issues', done: 'Finishing' }[s.stage] ?? 'Working'
+        { manager: 'Manager replying', clarify: 'Understanding the request', plan: 'Planning', code: 'Writing code', review: 'Reviewing', fix: 'Fixing issues', done: 'Finishing' }[s.stage] ?? 'Working'
       );
   }
 }
 
 /** The role names in the order the work moves through them, for the progress strip. */
-export const ROLES = ['Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer'] as const;
+export const ROLES = ['Manager', 'Analyst', 'Architect', 'Developer', 'Tester', 'Reviewer'] as const;
 
 /** Which role is working for a given stage (the Tester runs alongside the Developer in the code stage). */
-export function activeRole(stage: EngStage, status: EngStatus): (typeof ROLES)[number] | null {
+export function activeRole(stage: EngStage, status: EngStatus, activityBy?: string | null): (typeof ROLES)[number] | null {
   if (status !== 'running') return null;
-  const map: Record<EngStage, (typeof ROLES)[number] | null> = { clarify: 'Analyst', plan: 'Architect', code: 'Developer', review: 'Reviewer', fix: 'Developer', done: null };
+  if (stage === 'code' && activityBy === 'Tester') return 'Tester';
+  const map: Record<EngStage, (typeof ROLES)[number] | null> = { manager: 'Manager', clarify: 'Analyst', plan: 'Architect', code: 'Developer', review: 'Reviewer', fix: 'Developer', done: null };
   return map[stage] ?? null;
 }
 

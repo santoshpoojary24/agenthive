@@ -7,6 +7,7 @@ import { Notice, Pill } from '../../ui/kit';
 
 /** Every role has its own colour so it is easy to see who is speaking. */
 export const ROLE_COLOR: Record<string, string> = {
+  Manager: '#1A7F64',
   Analyst: '#2F6FED',
   Architect: '#7A4FD0',
   Developer: '#0E8A6B',
@@ -184,6 +185,9 @@ function Item({ e, onOpenFile }: { e: EngEvent; onOpenFile?: (path: string) => v
     case 'thinking':
       return <Thinking e={e} />;
     case 'message':
+      if (e.data?.conversational || (e.agent === 'Manager' && !e.data?.understanding)) {
+        return e.text ? <Text className="text-[15px] leading-relaxed">{e.text}</Text> : null;
+      }
       return <Understanding e={e} />;
     case 'question':
       return <AskedQuestions e={e} />;

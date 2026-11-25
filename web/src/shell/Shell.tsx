@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -17,6 +17,8 @@ import { AssistantLauncher } from './AssistantLauncher';
 import { CurrencySwitcher } from '../ui/CurrencySwitcher';
 import { useCurrency } from '../lib/currency';
 import { COMPANY_ITEMS, isCompanyPath, useSidebarPrefs } from '../lib/nav';
+import { isLive, statusLabel, type EngSession } from '../lib/engineer';
+import { useToast } from '../ui/toast';
 
 // The left bar is kept short on purpose: everything about running the business lives under "Your company" (a hub page), and
 // the person can pin the few they use all day to the bar (see lib/nav.ts).
@@ -160,13 +162,20 @@ function Roster({ collapsed }: { collapsed: boolean }) {
 }
 
 function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
-  const { to, counts, wid } = useWs();
+  const { to, counts, wid, can } = useWs();
   const { user } = useSession();
   const prefs = usePrefs();
   const nav = useNavigate();
   const session = useSession();
   const side = useSidebarPrefs(wid);
   const { pathname } = useLocation();
+  const engQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
+    enabled: can('member'),
+    poll: (q: any) => (q?.state?.data?.sessions?.some((s: EngSession) => isLive(s.status)) ? 2500 : 15_000),
+    refetchIntervalInBackground: true,
+  } as any);
+  const liveEng = (engQ.data?.sessions ?? []).filter((s) => isLive(s.status));
+  const engWaiting = liveEng.some((s) => s.status === 'awaiting_answer');
   const pinned = side.pins.map((k) => COMPANY_ITEMS.find((i) => i.key === k)).filter((i): i is (typeof COMPANY_ITEMS)[number] => !!i);
   // Counts of pinned items show on their own row; the rest are added up on "Your company" so nothing that needs you is hidden.
   const unpinned = COMPANY_ITEMS.filter((i) => !side.pins.includes(i.key));
@@ -199,7 +208,12 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
           ))}
           {NAV_BOTTOM.map((n) => (
             <li key={n.label}>
-              <RailLink {...n} collapsed={collapsed} />
+              <RailLink
+                {...n}
+                count={n.to === 'engineer' ? liveEng.length || undefined : undefined}
+                signal={n.to === 'engineer' && engWaiting}
+                collapsed={collapsed}
+              />
             </li>
           ))}
         </ul>
@@ -339,9 +353,35 @@ function Notifications() {
 export function Shell() {
   const { ws, can, api, to } = useWs();
   const prefs = usePrefs();
+  const toast = useToast();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const { pathname } = useLocation();
+  const engQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
+    enabled: can('member'),
+    poll: (q: any) => (q?.state?.data?.sessions?.some((s: EngSession) => isLive(s.status)) ? 2500 : 15_000),
+    refetchIntervalInBackground: true,
+  } as any);
+  const liveEng = (engQ.data?.sessions ?? []).filter((s) => isLive(s.status));
+  const primaryEng = liveEng[0];
+  const trackedRef = useRef<Map<string, EngSession['status']>>(new Map());
+  useEffect(() => {
+    const sessions = engQ.data?.sessions ?? [];
+    const prev = trackedRef.current;
+    if (prev.size > 0) {
+      for (const s of sessions) {
+        const before = prev.get(s.id);
+        if (before === 'running' && s.status !== 'running' && !pathname.includes(`/engineer/${s.id}`)) {
+          if (s.status === 'done') toast.show(`AI Engineer finished: ${s.title}`, 'ok');
+          else if (s.status === 'awaiting_answer') toast.show(`AI Engineer needs your answers: ${s.title}`, 'info');
+          else if (s.status === 'failed') toast.show(`AI Engineer stopped: ${s.title}`, 'error');
+        }
+      }
+    }
+    const next = new Map<string, EngSession['status']>();
+    for (const s of sessions) next.set(s.id, s.status);
+    trackedRef.current = next;
+  }, [engQ.data?.sessions, pathname, toast]);
   // One transition per page, not per tab or per open conversation.
   const pageKey = useMemo(() => {
     const seg = pathname.split('/');
@@ -413,6 +453,17 @@ export function Shell() {
             </span>
           </button>
           <div className="ml-auto flex items-center gap-1">
+            {primaryEng && !pathname.includes(`/engineer/${primaryEng.id}`) && (
+              <Link
+                to={to(`engineer/${primaryEng.id}`)}
+                data-testid="shell-eng-live"
+                className="inline-flex max-w-[10.5rem] items-center gap-1.5 rounded-full border border-brand/35 bg-brand-tint/60 px-2.5 py-1 text-xs font-medium text-brand transition-colors hover:bg-brand-tint sm:max-w-[15rem]"
+                title={`AI Engineer working: ${primaryEng.title}`}
+              >
+                <span className="size-2 shrink-0 rounded-full bg-brand live-dot" aria-hidden />
+                <span className="truncate">{statusLabel(primaryEng)}</span>
+              </Link>
+            )}
             {can('admin') && !ws.paused && (
               <Button size="sm" variant="ghost" icon={<PauseCircle size={16} />} onClick={() => toggle.mutate(true)} className="hidden sm:inline-flex" title="Stop every AI employee and automation immediately">
                 Pause all

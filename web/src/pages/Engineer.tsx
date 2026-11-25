@@ -8,7 +8,7 @@ import { useWs } from '../lib/session';
 import { errorText } from '../lib/api';
 import { useWQuery } from '../lib/query';
 import { timeAgo } from '../lib/format';
-import { statusLabel, type EngProfile, type EngProfileTemplate, type EngSession } from '../lib/engineer';
+import { isLive, statusLabel, type EngProfile, type EngProfileTemplate, type EngSession } from '../lib/engineer';
 import { Button, ErrorState, Field, IconButton, Input, Loading, Notice, Textarea } from '../ui/kit';
 import { Sheet, useConfirm } from '../ui/overlay';
 import { useToast } from '../ui/toast';
@@ -27,7 +27,8 @@ const EXAMPLES = [
 ];
 const PROFILE_COLORS = ['#0E8A6B', '#2F6FED', '#7A4FD0', '#C26A00', '#B83A5B', '#0F766E'];
 const TEAM: { role: string; does: string }[] = [
-  { role: 'Analyst', does: 'Works out what you really want, and asks you when it is not clear' },
+  { role: 'Manager', does: 'Chats with you directly first for casual talk & quick questions, and hands build work to the team' },
+  { role: 'Analyst', does: 'Works out what you really want built, and asks when key details are missing' },
   { role: 'Architect', does: 'Plans the files and the steps' },
   { role: 'Developer', does: 'Writes each file' },
   { role: 'Tester', does: 'Writes the tests' },
@@ -40,7 +41,10 @@ function HistoryList({ activeId, onPick, onNew }: { activeId?: string; onPick: (
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const q = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', { poll: 8000 });
+  const q = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
+    poll: (query: any) => (query?.state?.data?.sessions?.some((s: EngSession) => isLive(s.status)) ? 2500 : 8000),
+    refetchIntervalInBackground: true,
+  } as any);
   const remove = async (s: EngSession) => {
     if (!(await confirm({ title: 'Delete this chat?', body: 'The chat and the files in it are removed. Anything you already copied into your own project stays there.', confirm: 'Delete', danger: true }))) return;
     try {
@@ -104,6 +108,8 @@ function Start({
   onAddEngineer,
   onEditEngineer,
   onDeleteEngineer,
+  liveSessions,
+  onOpenSession,
 }: {
   onSend: (t: string) => void;
   busy: boolean;
@@ -115,6 +121,8 @@ function Start({
   onAddEngineer: () => void;
   onEditEngineer: (p: EngProfile) => void;
   onDeleteEngineer: (p: EngProfile) => void;
+  liveSessions: EngSession[];
+  onOpenSession: (id: string) => void;
 }) {
   const { to } = useWs();
   const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? templates.find((t) => t.id === selectedProfileId);
@@ -123,8 +131,26 @@ function Start({
       <div className="mx-auto max-w-3xl">
         <h2 className="font-display text-2xl font-semibold tracking-tight sm:text-[28px]">What do you want built?</h2>
         <p className="mt-2 text-[15px] text-muted">
-          Describe your website or app in plain words, or pick a specialized AI Engineer tailored to your work. Your team plans it, writes every file, checks it, and previews static websites live.
+          Say hi to chat directly with our Engineering Manager, or describe your website/app for the full team to plan, write, review, and preview live.
         </p>
+        {liveSessions.length > 0 && (
+          <div className="mt-4 space-y-2" data-testid="eng-bg-active">
+            {liveSessions.map((ls) => (
+              <div key={ls.id} className="pop-in flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/35 bg-brand-tint/40 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="size-2.5 shrink-0 rounded-full bg-brand live-dot" aria-hidden />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-ink">{ls.title}</p>
+                    <p className="text-xs text-muted">Still running in background · {statusLabel(ls)}</p>
+                  </div>
+                </div>
+                <Button size="sm" variant="primary" onClick={() => onOpenSession(ls.id)}>
+                  Open live view
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
         {!aiReady && (
           <Notice
             tone="signal"
@@ -224,13 +250,13 @@ function Start({
           <Composer
             big
             autoFocus
-            minLength={3}
+            minLength={2}
             maxLength={8000}
             busy={busy}
             disabled={!aiReady}
             label="Describe what you want built"
             onSend={onSend}
-            placeholder={activeProfile ? `Ask ${activeProfile.name}: e.g. build a website for…` : 'For example: build a responsive bakery website with menu and online booking'}
+            placeholder={activeProfile ? `Chat with ${activeProfile.name} or ask to build…` : 'Say hi to the Manager, or describe a website/app to build…'}
           />
         </div>
         <div className="mt-4 flex flex-wrap gap-2" role="list" aria-label="Ideas">
@@ -292,7 +318,11 @@ export default function Engineer() {
     setDraftAi({ provider: ws.aiProvider ?? '', model: ws.aiModel ?? '' });
   }, [ws.aiProvider, ws.aiModel]);
   const profilesQ = useWQuery<{ templates: EngProfileTemplate[]; profiles: EngProfile[] }>('/engineer/profiles', { enabled: can('member') });
-  const sessionsQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', { enabled: can('member') });
+  const sessionsQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
+    enabled: can('member'),
+    poll: (query: any) => (query?.state?.data?.sessions?.some((s: EngSession) => isLive(s.status)) ? 2500 : 12_000),
+    refetchIntervalInBackground: true,
+  } as any);
   const activeSession = sid ? sessionsQ.data?.sessions.find((s) => s.id === sid) : undefined;
   const activeProvider = activeSession ? (activeSession.aiProvider ?? '') : draftAi.provider;
   const activeModel = activeSession ? (activeSession.aiModel ?? '') : draftAi.model;
@@ -495,6 +525,8 @@ export default function Engineer() {
             onAddEngineer={openAddEngineer}
             onEditEngineer={openEditEngineer}
             onDeleteEngineer={(p) => void removeEngineerProfile(p)}
+            liveSessions={(sessionsQ.data?.sessions ?? []).filter((s) => isLive(s.status))}
+            onOpenSession={pick}
           />
         )}
       </section>

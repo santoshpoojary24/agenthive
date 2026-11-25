@@ -1462,15 +1462,19 @@ await step('Security: the server owner gets a plain-words safety check with what
 // ---------------------------------------------------------------------------------------------------------------------
 // AI Engineer (website) and connecting VS Code
 // ---------------------------------------------------------------------------------------------------------------------
-const team: { analyst: any[]; architect?: any; code?: (p: string) => string } = { analyst: [] };
+const team: { manager: any[]; analyst: any[]; architect?: any; code?: (p: string) => string; gate?: Promise<void> } = { manager: [], analyst: [] };
 const resetEngineerTeam = () => {
+  team.manager = [];
   team.analyst = [];
   team.architect = undefined;
   team.code = undefined;
+  team.gate = undefined;
   h.llm.reset();
   h.llm.fallback = async (req) => {
+    if (team.gate) await team.gate;
     await new Promise((r) => setTimeout(r, 220)); // long enough for the "now doing" line to be seen
     const user = req.messages[0]?.text ?? '';
+    if (/Your role: MANAGER/.test(req.system)) return JSON.stringify(team.manager.shift() ?? { thinking: 'Build request received.', message: 'Routing to engineering team.', startBuild: true });
     if (/Your role: ANALYST/.test(req.system)) return JSON.stringify(team.analyst.shift() ?? { thinking: 'The request is clear.', understanding: 'A small helper function.', assumptions: ['TypeScript'], ready: true });
     if (/Your role: ARCHITECT/.test(req.system)) return JSON.stringify(team.architect ?? { thinking: 'Two files are enough.', summary: 'A slug helper with notes', stack: 'TypeScript', steps: ['Write the helper', 'Write the notes'], files: [{ path: 'src/helper.ts', purpose: 'The helper', kind: 'source' }, { path: 'docs/notes.md', purpose: 'Notes', kind: 'doc' }], howToRun: 'npm test\nnpm start', risks: ['Unicode letters are not handled'] });
     if (/Your role: REVIEWER/.test(req.system)) return JSON.stringify({ thinking: 'Reads well.', verdict: 'pass', summary: 'Looks good.', issues: [] });
@@ -1480,6 +1484,43 @@ const resetEngineerTeam = () => {
   };
 };
 let engineerChat = '';
+
+await step('AI Engineer: Manager replies directly to "hi", animations match running stages, and navigating to other pages keeps builds alive', async () => {
+  resetEngineerTeam();
+  team.manager = [{ thinking: 'Casual greeting only.', message: 'Hi! I am your Engineering Manager. Say what website or tool you want us to build whenever you are ready.', startBuild: false }];
+  await page.goto(`${base}/engineer`);
+  await page.getByLabel('Describe what you want built').fill('hi');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForURL(/\/engineer\/eng_/);
+  await page.locator('[data-testid=eng-status][data-status=done]').waitFor({ timeout: 20_000 });
+  await page.getByText(/I am your Engineering Manager/).waitFor();
+  assert.equal(await page.locator('[data-testid=eng-role]').count(), 1, 'only Manager spoke on a greeting');
+  assert.equal(await page.locator('[data-testid=eng-role][data-role=Manager]').count(), 1);
+  assert.equal(await page.getByText('What I understood').count(), 0, 'conversational Manager reply renders directly without Analyst framing');
+  assert.equal(h.llm.calls.filter((c) => /Your role: (ANALYST|ARCHITECT|DEVELOPER|TESTER|REVIEWER)/.test(c.system)).length, 0);
+
+  // Now send a build request while gating execution so we can verify stage animations + cross-page persistence
+  let releaseGate!: () => void;
+  team.gate = new Promise<void>((r) => (releaseGate = r));
+  team.manager = [{ thinking: 'Build requested.', message: 'Starting build.', startBuild: true }];
+  await page.getByLabel('Ask the AI Engineer for a change or the next step').fill('Build a slugify utility');
+  await page.getByLabel('Ask the AI Engineer for a change or the next step').press('Enter');
+  await page.locator('[data-testid=eng-live]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-testid=eng-stage-animation]').waitFor({ timeout: 15_000 });
+
+  // Open other pages while AI Engineer is working -> build does NOT stop, live pill stays visible across pages
+  await page.goto(`${base}/settings/ai`);
+  await page.getByTestId('shell-eng-live').waitFor({ timeout: 15_000 });
+  await page.goto(`${base}/engineer`);
+  await page.getByTestId('eng-bg-active').waitFor({ timeout: 15_000 });
+  await page.getByTestId('eng-bg-active').getByRole('button', { name: 'Open live view' }).first().click();
+  await page.waitForURL(/\/engineer\/eng_/);
+  await page.locator('[data-testid=eng-live]').waitFor({ timeout: 15_000 });
+  releaseGate();
+  team.gate = undefined;
+  await page.locator('[data-testid=eng-status][data-status=done]').waitFor({ timeout: 30_000 });
+  await page.locator('[data-testid=eng-stage-animation][data-stage=done]').waitFor({ timeout: 15_000 });
+});
 
 await step('AI Engineer: custom Engineers can be added, selected, and builds run cleanly with live file/preview controls', async () => {
   resetEngineerTeam();

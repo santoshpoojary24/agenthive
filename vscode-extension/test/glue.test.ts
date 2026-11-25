@@ -49,6 +49,7 @@ before(async () => {
   h.llm.fallback = async (req) => {
     await new Promise((r) => setTimeout(r, 60));
     const user = req.messages[0]?.text ?? '';
+    if (/Your role: MANAGER/.test(req.system)) return JSON.stringify({ thinking: 'Build request.', message: 'Starting build.', startBuild: true });
     if (/Your role: ANALYST/.test(req.system)) return JSON.stringify({ thinking: 'Clear.', understanding: 'A helper.', ready: true });
     if (/Your role: ARCHITECT/.test(req.system)) return JSON.stringify({ thinking: 'Small.', summary: 'A helper', stack: 'TypeScript', steps: ['Write it'], files: [{ path: 'src/helper.ts', purpose: 'The helper', kind: 'source' }, { path: 'docs/notes.md', purpose: 'Notes', kind: 'doc' }], howToRun: 'npm test\nnpm start', risks: [] });
     if (/Your role: REVIEWER/.test(req.system)) return JSON.stringify({ thinking: 'Fine.', verdict: 'pass', summary: 'Good.', issues: [] });

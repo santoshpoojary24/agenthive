@@ -40,6 +40,7 @@ before(async () => {
   h.llm.fallback = async (req) => {
     const user = req.messages[0]?.text ?? '';
     await new Promise((r) => setTimeout(r, 120)); // a real model takes seconds; this is long enough for the "now doing" line to be seen
+    if (/Your role: MANAGER/.test(req.system)) return JSON.stringify({ thinking: 'Build request received.', message: 'Routing to the engineering team.', startBuild: true });
     if (/Your role: ANALYST/.test(req.system)) return JSON.stringify(analystScript.shift() ?? { thinking: 'Clear enough.', understanding: 'A greeting helper.', ready: true, assumptions: ['TypeScript'] });
     if (/Your role: ARCHITECT/.test(req.system)) return JSON.stringify(PLAN);
     if (/Your role: REVIEWER/.test(req.system)) return JSON.stringify({ thinking: 'Reads fine.', verdict: 'pass', summary: 'No blocking problems.', issues: [] });
