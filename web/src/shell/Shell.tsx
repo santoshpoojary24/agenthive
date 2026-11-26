@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { BellRing, Building2, Code2, Check, ChevronsUpDown, Home, LayoutGrid, LogOut, Menu as MenuIcon, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PauseCircle, Plug, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Workflow, type LucideIcon } from 'lucide-react';
+import { BellRing, Building2, Code2, Check, ChevronsUpDown, Home, LayoutGrid, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, PauseCircle, Plug, Plus, Search, Settings, Sparkles, Workflow, type LucideIcon } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { usePrefs } from '../lib/prefs';
 import { useBrandTheme } from '../lib/brand';
@@ -16,6 +16,7 @@ import { CommandPalette } from './CommandPalette';
 import { AssistantLauncher } from './AssistantLauncher';
 import { WorkspaceOnboarding } from './WorkspaceOnboarding';
 import { CurrencySwitcher } from '../ui/CurrencySwitcher';
+import { CreditsWallet } from './CreditsWallet';
 import { useCurrency } from '../lib/currency';
 import { COMPANY_ITEMS, isCompanyPath, useSidebarPrefs } from '../lib/nav';
 import { isLive, statusLabel, type EngSession } from '../lib/engineer';
@@ -166,8 +167,6 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   const { to, counts, wid, can } = useWs();
   const { user } = useSession();
   const prefs = usePrefs();
-  const nav = useNavigate();
-  const session = useSession();
   const side = useSidebarPrefs(wid);
   const { pathname } = useLocation();
   const engQ = useWQuery<{ sessions: EngSession[] }>('/engineer/sessions', {
@@ -229,66 +228,21 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
           <Settings size={18} strokeWidth={1.9} />
           {!collapsed && 'Settings'}
         </NavLink>
-        <Menu
-          align="left"
-          width="w-60"
-          trigger={({ toggle, props }) => (
-            <button onClick={toggle} {...props} className={clsx('flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--rail-hover)]', collapsed && 'justify-center')} aria-label="Account menu">
-              <PersonBadge name={user?.name ?? '?'} size={28} />
-              {!collapsed && (
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13.5px] font-medium text-white">{user?.name}</span>
-                  <span className="block truncate text-[11.5px] text-[var(--rail-dim)]">{user?.email}</span>
-                </span>
-              )}
-            </button>
-          )}
+        <NavLink
+          to={to('settings/account')}
+          onClick={onNavigate}
+          title="Profile"
+          aria-label="Profile"
+          className={clsx('flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--rail-hover)]', collapsed && 'justify-center')}
         >
-          {(close) => (
-            <>
-              <div className="px-3 pb-1 pt-1.5 text-xs text-muted">Appearance</div>
-              {([['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'Match my device', Monitor]] as const).map(([v, l, I]) => (
-                <MenuItem key={v} active={prefs.theme === v} icon={<I size={16} />} onClick={() => prefs.setTheme(v)}>
-                  {l}
-                  {prefs.theme === v && <Check size={15} className="ml-auto text-brand" />}
-                </MenuItem>
-              ))}
-              <MenuItem icon={<Search size={16} />} onClick={() => prefs.setDensity(prefs.density === 'compact' ? 'comfortable' : 'compact')}>
-                {prefs.density === 'compact' ? 'Switch to roomy spacing' : 'Switch to compact spacing'}
-              </MenuItem>
-              <MenuDivider />
-              <MenuItem
-                icon={<Settings size={16} />}
-                onClick={() => {
-                  close();
-                  nav(to('settings/account'));
-                }}
-              >
-                Your account
-              </MenuItem>
-              <MenuItem
-                icon={<ShieldCheck size={16} />}
-                onClick={() => {
-                  close();
-                  nav('/consent');
-                }}
-              >
-                Cookies & DPDP Consent
-              </MenuItem>
-              <MenuItem
-                danger
-                icon={<LogOut size={16} />}
-                onClick={async () => {
-                  close();
-                  await session.logout();
-                  nav('/login');
-                }}
-              >
-                Sign out
-              </MenuItem>
-            </>
+          <PersonBadge name={user?.name ?? '?'} size={28} />
+          {!collapsed && (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-medium text-white">{user?.name}</span>
+              <span className="block truncate text-[11.5px] text-[var(--rail-dim)]">{user?.email}</span>
+            </span>
           )}
-        </Menu>
+        </NavLink>
         <button onClick={() => prefs.setRailCollapsed(!prefs.railCollapsed)} className="hidden w-full items-center gap-3 rounded-lg px-2.5 py-2 text-[13px] text-[var(--rail-dim)] transition-colors hover:bg-[var(--rail-hover)] hover:text-white lg:flex" aria-label={prefs.railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
           {prefs.railCollapsed ? <PanelLeftOpen size={18} className="mx-auto" /> : (<><PanelLeftClose size={18} /> Collapse</>)}
         </button>
@@ -471,6 +425,7 @@ export function Shell() {
               </Button>
             )}
             <CurrencySwitcher />
+            <CreditsWallet />
             <Notifications />
           </div>
         </div>

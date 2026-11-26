@@ -2,6 +2,7 @@ import { type Db, nowIso } from '../db/index.ts';
 import { newId } from '../lib/crypto.ts';
 import { AppError } from '../lib/errors.ts';
 import type { NotificationService } from './notifications.ts';
+import type { CreditsService } from './credits.ts';
 
 /**
  * USD per 1M tokens. These are estimates used for budgeting (Google's public list prices, Nov 2026); check your Google billing.
@@ -37,8 +38,8 @@ export function costOf(model: string, tokensIn: number, tokensOut: number): numb
 }
 
 export class BudgetError extends AppError {
-  constructor(message: string, public readonly scope: 'workspace' | 'agent' | 'paused') {
-    super(402, scope === 'paused' ? 'workspace_paused' : 'budget_exceeded', message);
+  constructor(message: string, public readonly scope: 'workspace' | 'agent' | 'paused' | 'credits') {
+    super(402, scope === 'paused' ? 'workspace_paused' : scope === 'credits' ? 'credits_exhausted' : 'budget_exceeded', message);
   }
 }
 
@@ -52,7 +53,12 @@ const dayStart = () => {
 };
 
 export class UsageService {
-  constructor(private readonly db: Db, private readonly notifications: NotificationService) {}
+  constructor(
+    private readonly db: Db,
+    private readonly notifications: NotificationService,
+    private readonly credits: CreditsService,
+    private readonly inrPerUsd: number,
+  ) {}
 
   record(u: {
     workspaceId: string;
@@ -70,25 +76,41 @@ export class UsageService {
     const reportedCost = typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) && u.costUsd >= 0 ? u.costUsd : undefined;
     const costKnown = provider === 'google' || reportedCost !== undefined;
     const cost = reportedCost ?? (provider === 'google' ? costOf(u.model, u.tokensIn, u.tokensOut) : 0);
-    this.db.run(
-      `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at, provider, cost_known)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      newId('use'),
-      u.workspaceId,
-      u.agentId ?? null,
-      u.taskId ?? null,
-      u.runId ?? null,
-      u.purpose,
-      u.model,
-      u.tokensIn,
-      u.tokensOut,
-      cost,
-      nowIso(),
-      provider,
-      costKnown ? 1 : 0,
-    );
+    this.db.tx(() => {
+      this.db.run(
+        `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at, provider, cost_known)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        newId('use'),
+        u.workspaceId,
+        u.agentId ?? null,
+        u.taskId ?? null,
+        u.runId ?? null,
+        u.purpose,
+        u.model,
+        u.tokensIn,
+        u.tokensOut,
+        cost,
+        nowIso(),
+        provider,
+        costKnown ? 1 : 0,
+      );
+      if (provider !== 'google') {
+        const walletCost = reportedCost ?? costOf(u.model, u.tokensIn, u.tokensOut);
+        this.credits.debitUsage(u.workspaceId, walletCost, this.inrPerUsd, `${u.taskId ?? u.runId ?? u.purpose}:${newId('usage')}`);
+      }
+    });
     this.warnIfNeeded(u.workspaceId);
     return cost;
+  }
+
+  assertProviderCanSpend(workspaceId: string, provider: string): void {
+    if (provider !== 'google' && !this.hasCredits(workspaceId)) {
+      throw new BudgetError('Your AI credits are empty. Top up to use other AI providers; Gemini can continue using its configured API key.', 'credits');
+    }
+  }
+
+  hasCredits(workspaceId: string): boolean {
+    return this.credits.balancePaise(workspaceId) > 0;
   }
 
   monthSpend(workspaceId: string): number {

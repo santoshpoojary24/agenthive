@@ -110,6 +110,9 @@ const EnvSchema = z.object({
   NOTION_CLIENT_SECRET: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  AI_CREDIT_INR_PER_USD: z.coerce.number().finite().positive().max(100000).default(90),
 });
 
 /** Upstream API base URLs. Overridable so tests (and proxies) can redirect traffic. */
@@ -212,6 +215,11 @@ export type Config = {
     resendApiKey?: string;
     from?: string;
   };
+  razorpay: {
+    keyId?: string;
+    keySecret?: string;
+    inrPerUsd: number;
+  };
   platform: Record<string, string | undefined>;
   endpoints: Endpoints;
 };
@@ -230,6 +238,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   }
   if (e.SUPABASE_DB_URL && (!e.SUPABASE_URL || !e.SUPABASE_SERVICE_ROLE_KEY)) {
     throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when SUPABASE_DB_URL is configured.');
+  }
+  if (Boolean(e.RAZORPAY_KEY_ID) !== Boolean(e.RAZORPAY_KEY_SECRET)) {
+    throw new Error('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured together.');
+  }
+  if (e.RAZORPAY_KEY_ID && !/^rzp_test_[A-Za-z0-9]+$/.test(e.RAZORPAY_KEY_ID)) {
+    throw new Error('Only Razorpay test-mode keys (rzp_test_...) are supported for wallet top-ups.');
   }
   if (!e.SUPABASE_DB_URL && (e.SUPABASE_URL || e.SUPABASE_SERVICE_ROLE_KEY)) {
     throw new Error('SUPABASE_DB_URL is required to enable Supabase persistence.');
@@ -325,6 +339,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       grievanceResponseDays: e.GRIEVANCE_RESPONSE_DAYS,
     },
     ...(e.RESEND_API_KEY ? { email: { resendApiKey: e.RESEND_API_KEY, from: e.EMAIL_FROM || 'AgentHive Privacy <noreply@agenthive.app>' } } : {}),
+    razorpay: {
+      keyId: e.RAZORPAY_KEY_ID,
+      keySecret: e.RAZORPAY_KEY_SECRET,
+      inrPerUsd: e.AI_CREDIT_INR_PER_USD,
+    },
     platform: {
       'google.client_id': e.GOOGLE_CLIENT_ID,
       'google.client_secret': e.GOOGLE_CLIENT_SECRET,
@@ -340,7 +359,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     },
     endpoints: { ...DEFAULT_ENDPOINTS },
   };
-  const { platform, endpoints, gemini, aiProviders, ...rest } = overrides;
+  const { platform, endpoints, gemini, aiProviders, razorpay, ...rest } = overrides;
   return {
     ...base,
     ...rest,
@@ -356,6 +375,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       order: aiProviders?.order ?? base.aiProviders.order,
       providers: aiProviders?.providers ?? base.aiProviders.providers,
     },
+    razorpay: { ...base.razorpay, ...(razorpay ?? {}) },
     platform: { ...base.platform, ...(platform ?? {}) },
     endpoints: { ...base.endpoints, ...(endpoints ?? {}) },
   };

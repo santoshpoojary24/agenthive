@@ -39,6 +39,7 @@ import { PracticeService } from './services/practice.ts';
 import { PlatformSettings } from './services/settings.ts';
 import { WsSettings } from './services/ws-settings.ts';
 import { UsageService } from './services/usage.ts';
+import { CreditsService } from './services/credits.ts';
 import { WebhookService } from './services/webhooks.ts';
 import { WorkspaceService } from './services/workspaces.ts';
 import { VoiceService } from './voice/service.ts';
@@ -54,6 +55,7 @@ export interface Services {
   settings: PlatformSettings;
   notifications: NotificationService;
   usage: UsageService;
+  credits: CreditsService;
   llm: LlmGateway;
   queue: JobQueue;
   knowledge: KnowledgeService;
@@ -118,7 +120,8 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   const audit = new AuditService(db);
   const settings = new PlatformSettings(db, box, config);
   const notifications = new NotificationService(db);
-  const usage = new UsageService(db, notifications);
+  const credits = new CreditsService(db, config, fetcher);
+  const usage = new UsageService(db, notifications, credits, config.razorpay.inrPerUsd);
   const llm = new LlmGateway(db, box, config, usage, opts.llmFactory, fetcher);
   const queue = new JobQueue(db, log.child({ c: 'queue' }), config.workerConcurrency, opts.queuePollMs ?? 400);
   const knowledge = new KnowledgeService(db, llm, config, log.child({ c: 'knowledge' }));
@@ -197,6 +200,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
     settings,
     notifications,
     usage,
+    credits,
     llm,
     queue,
     knowledge,

@@ -34,6 +34,7 @@ export const USER_DIRECT_TABLES = [
   'grievance_tickets',
   'consent_records',
   'invites',
+  'credit_topups',
 ] as const;
 
 export const WORKSPACE_CASCADED_TABLES = [
@@ -71,6 +72,8 @@ export const WORKSPACE_CASCADED_TABLES = [
   'engineer_files',
   'workspace_ai_keys',
   'engineer_profiles',
+  'credit_wallets',
+  'credit_transactions',
 ] as const;
 
 export interface AccountDeletionInput {
@@ -289,6 +292,7 @@ export class AccountDeletionService {
         this.db.run('DELETE FROM consent_records WHERE user_id = ?', u.id);
       }
       this.db.run('DELETE FROM invites WHERE LOWER(email) = LOWER(?)', u.email);
+      this.db.run('DELETE FROM credit_topups WHERE user_id = ?', u.id);
 
       // Anonymize creator/decider references inside any shared workspaces that remain active.
       this.db.run('UPDATE workspaces SET created_by = NULL WHERE created_by = ?', u.id);

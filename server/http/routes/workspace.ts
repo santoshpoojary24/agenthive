@@ -335,6 +335,27 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     }),
   );
   r.get('/usage', viewer, (req, res) => res.json(svc.usage.summary(req.ws!.id)));
+  r.get('/credits', viewer, (req, res) => res.json(svc.credits.overview(req.ws!.id)));
+  r.post(
+    '/credits/order',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({ amountInr: z.number().finite() }), req.body);
+      res.status(201).json(await svc.credits.createOrder(req.ws!.id, req.user!.id, b.amountInr));
+    }),
+  );
+  r.post(
+    '/credits/verify',
+    admin,
+    h(async (req, res) => {
+      const b = parse(z.object({
+        orderId: z.string().trim().min(1).max(100),
+        paymentId: z.string().trim().min(1).max(100),
+        signature: z.string().regex(/^[a-f0-9]{64}$/i),
+      }), req.body);
+      res.json(await svc.credits.verifyPayment(req.ws!.id, req.user!.id, b));
+    }),
+  );
 
   return r;
 }

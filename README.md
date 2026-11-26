@@ -31,6 +31,8 @@ npm run build && npm start
 
 Open http://localhost:3000, create an account (the first account becomes the server administrator), and follow the welcome screen. Use the same `localhost` hostname throughout Google sign-in; mixing `localhost` and `127.0.0.1` prevents the OAuth state cookie from being sent. In development a secret key is generated into `data/.app-secret`. Add your Gemini key in **Settings → AI** (or `GEMINI_API_KEY`). Both key formats work: the newer `AQ.…` keys and the older `AIza…` keys.
 
+To try workspace AI credits, add Razorpay **test-mode** keys (`rzp_test_…`) as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `.env`. Workspace admins can top up from **Credits** in the dashboard bar; paid AI-provider usage is deducted in INR using `AI_CREDIT_INR_PER_USD` (default ₹90 per US dollar). Usage debits use provider-reported cost when available and otherwise estimate from model token pricing. Gemini remains available at zero balance when a Gemini API key is configured. Live Razorpay keys are intentionally rejected for this test-only checkout.
+
 ## Deploy
 
 ### Docker (recommended)

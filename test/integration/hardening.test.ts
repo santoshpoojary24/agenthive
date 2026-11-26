@@ -25,7 +25,7 @@ describe('browser protections', () => {
       const hd = r.headers;
       const csp = hd.get('content-security-policy') ?? '';
       assert.match(csp, /default-src 'self'/, url);
-      assert.match(csp, /script-src 'self'(?:;|$)/, `${url}: no inline or third-party scripts`);
+      assert.match(csp, /script-src 'self' https:\/\/checkout\.razorpay\.com(?:;|$)/, `${url}: only Razorpay checkout is added as a script source`);
       assert.match(csp, /frame-ancestors 'none'/, url);
       assert.match(csp, /object-src 'none'/, url);
       assert.match(csp, /base-uri 'self'/, url);

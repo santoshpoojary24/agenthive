@@ -28,6 +28,15 @@ const geminiConfig = (apiKey: string | undefined): Config['gemini'] => ({
   liveUrl: 'wss://example.test/gemini',
 });
 
+const fundCredits = (h: Harness, workspaceId: string) => {
+  h.svc.db.run(
+    'INSERT INTO credit_wallets (workspace_id, balance_paise, updated_at) VALUES (?,?,?)',
+    workspaceId,
+    1_000_000,
+    new Date().toISOString(),
+  );
+};
+
 describe('AI provider settings', () => {
   let h: Harness;
   let client: Client;
@@ -67,7 +76,9 @@ describe('AI provider settings', () => {
         },
       },
     });
-    ({ client, w } = await h.workspace());
+    const workspace = await h.workspace();
+    ({ client, w } = workspace);
+    fundCredits(h, workspace.wid);
   });
   after(async () => h.close());
 
@@ -150,7 +161,9 @@ describe('all-provider key test', () => {
     try {
       h.world.geminiKeys.add(workspaceGeminiKey);
       h.world.geminiKeys.add(serverGeminiKey);
-      const { client, w } = await h.workspace();
+      const workspace = await h.workspace();
+      const { client, w } = workspace;
+      fundCredits(h, workspace.wid);
       assert.equal((await client.put(w('/ai/provider'), { provider: 'cohere' })).status, 200);
       assert.equal((await client.put(w('/ai-key'), { key: workspaceGeminiKey })).status, 200);
 
@@ -193,7 +206,9 @@ describe('all-provider key test', () => {
       },
     });
     try {
-      const { client, w } = await h.workspace();
+      const workspace = await h.workspace();
+      const { client, w } = workspace;
+      fundCredits(h, workspace.wid);
 
       const response = await client.post(w('/ai/test'));
 
@@ -242,6 +257,7 @@ describe('AI provider fallback', () => {
     });
     h.world.geminiKeys.add('test-key-not-used');
     ({ wid: workspaceId } = await h.workspace());
+    fundCredits(h, workspaceId);
   });
   after(async () => h.close());
 
@@ -298,6 +314,19 @@ describe('AI provider fallback', () => {
     assert.equal(result.provider, 'cohere');
     assert.equal(requestedModels.at(-1), 'cohere-test-smart');
   });
+
+  it('uses Gemini and makes no paid-provider request after the wallet is empty', async () => {
+    h.svc.credits.debitUsage(workspaceId, 1000, 90, 'drain-provider-test-wallet');
+    h.svc.workspaces.patchSettings(workspaceId, { aiProvider: 'cohere' });
+    const before = directRequests;
+    const result = await h.svc.llm.generate(
+      { workspaceId, purpose: 'provider-zero-balance-test' },
+      { system: 'Reply briefly.', messages: [{ role: 'user', text: 'hello' }], tier: 'balanced', maxOutputTokens: 16 },
+    );
+    assert.equal(result.provider, 'google');
+    assert.equal(directRequests, before);
+    assert.equal(h.svc.credits.balancePaise(workspaceId), 0);
+  });
 });
 
 describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', () => {
@@ -345,7 +374,9 @@ describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', 
       },
     });
     try {
-      const { client, w, wid } = await h.workspace();
+      const workspace = await h.workspace();
+      const { client, w, wid } = workspace;
+      fundCredits(h, wid);
 
       // 1. Catalog discovers live NVIDIA models
       const catalog = await client.get(w('/ai/models'));
@@ -504,7 +535,9 @@ describe('working-only models, external API keys & Playground', () => {
       },
     });
     try {
-      const { client, w, wid } = await h.workspace();
+      const workspace = await h.workspace();
+      const { client, w, wid } = workspace;
+      fundCredits(h, wid);
 
       // 1. Catalog excludes broken-model-404 and non-chat models (antigravity-preview-05-2026)
       const catalog = await client.get(w('/ai/models'));

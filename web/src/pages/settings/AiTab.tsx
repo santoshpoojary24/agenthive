@@ -125,6 +125,7 @@ export function AiTab() {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(ws.aiProvider);
   const [selectedModel, setSelectedModel] = useState<string | null>(ws.aiModel);
   const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin, poll: 15_000 });
+  const credits = useWQuery<{ balancePaise: number }>('/credits', { enabled: admin, poll: 2000 });
   const externalKeysQuery = useWQuery<{ keys: ExternalAiKeyRow[] }>('/ai/keys', { enabled: admin });
   const modelCatalog = useAiModelCatalog(admin);
   useEffect(() => {
@@ -257,6 +258,8 @@ export function AiTab() {
   );
 
   const source = ws.aiKeySource;
+  const creditsEmpty = admin && !credits.isLoading && credits.data?.balancePaise === 0;
+  const providerLocked = (id?: string) => creditsEmpty && id !== 'google';
   const providerRows = providerStatus.data?.providers ?? [];
   const activeProviderRows = providerRows.filter((p) => p.configured);
   const unconfiguredRows = providerRows.filter((p) => !p.configured);
@@ -271,6 +274,11 @@ export function AiTab() {
   return (
     <div className="space-y-5">
       {!admin && <ReadOnlyNotice />}
+      {creditsEmpty && (
+        <Notice tone="signal" title="Other AI providers are locked">
+          Your credit balance is empty. Top up from the dashboard to unlock other providers; Gemini remains available with its configured API key.
+        </Notice>
+      )}
       {source === 'none' ? (
         <Notice tone="signal" title="Your AI team cannot reply yet">
           Add an API key in External &amp; Custom API Keys below, or configure provider keys in Render.
@@ -327,7 +335,7 @@ export function AiTab() {
                 size="sm"
                 variant="primary"
                 loading={saveProvider.isPending}
-                disabled={selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null)}
+                disabled={providerLocked(selectedProvider ?? undefined) || (selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null))}
                 onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}
               >
                 Save preference
@@ -353,6 +361,7 @@ export function AiTab() {
                             {provider.id === primaryId ? 'Primary' : `Fallback ${fallbackRanks.get(provider.id) ?? ''}`}
                           </span>
                           {provider.isExternal && <span className="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] text-brand">External</span>}
+                          {providerLocked(provider.id) && <span className="rounded-full bg-signal-tint px-2 py-0.5 text-[11px] text-signal-ink">Locked · top up</span>}
                           <code className="text-[11px] text-muted">{provider.model}</code>
                         </div>
                         <a className="font-medium text-brand hover:underline" href={provider.dashboardUrl} target="_blank" rel="noreferrer">
@@ -457,7 +466,7 @@ export function AiTab() {
                   type="button"
                   variant="secondary"
                   icon={<FlaskConical size={15} />}
-                  disabled={!extApiKey.trim()}
+                  disabled={!extApiKey.trim() || providerLocked(extProviderId)}
                   onClick={() => {
                     const preset = PROVIDER_PRESETS.find((x) => x.id === extPreset);
                     loadIntoPlayground({
@@ -507,6 +516,7 @@ export function AiTab() {
                         variant="secondary"
                         icon={<FlaskConical size={13} />}
                         onClick={() => loadIntoPlayground({ providerId: item.providerId, model: item.defaultModel ?? undefined, autoProbe: true })}
+                        disabled={providerLocked(item.providerId)}
                       >
                         Test
                       </Button>
@@ -514,6 +524,7 @@ export function AiTab() {
                         size="sm"
                         variant="secondary"
                         onClick={() => saveProvider.mutate({ provider: item.providerId, model: item.defaultModel || null })}
+                        disabled={providerLocked(item.providerId)}
                       >
                         Use
                       </Button>
@@ -634,7 +645,7 @@ export function AiTab() {
                 variant="secondary"
                 icon={<Search size={15} />}
                 loading={pgProbe.isPending}
-                disabled={pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()}
+                disabled={(pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
                 onClick={() => {
                   const payload =
                     pgMode === 'saved'
@@ -752,7 +763,7 @@ export function AiTab() {
                   variant="primary"
                   icon={<Play size={15} />}
                   loading={pgRun.isPending}
-                  disabled={!pgPrompt.trim() || (pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim())}
+                  disabled={!pgPrompt.trim() || (pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
                   onClick={() => {
                     const base =
                       pgMode === 'saved'

@@ -476,6 +476,7 @@ export class LlmGateway {
     provider: ResolvedProvider,
     opts: { maxCandidates?: number; extraModels?: string[] } = {},
   ): Promise<{ working: { model: string; latencyMs: number }[]; failed: { model: string; reason: string; kind: string }[]; allDiscoveredCount: number }> {
+    this.usage.assertProviderCanSpend(workspaceId, provider.id);
     const cacheKey = `${workspaceId}:${provider.id}`;
     const discovered = await discoverRemoteModels(provider, this.fetcher, this.config.gemini, {
       googleKey: provider.id === 'google' ? provider.apiKey : undefined,
@@ -593,7 +594,7 @@ export class LlmGateway {
 
         const cacheKey = `${workspaceId}:${id}:${provider.apiKey!.slice(-6)}`;
         let cached = this.verifiedCatalog.get(cacheKey);
-        if (!cached || now - cached.at >= VERIFIED_CATALOG_TTL_MS) {
+        if ((!cached || now - cached.at >= VERIFIED_CATALOG_TTL_MS) && (id === 'google' || this.usage.hasCredits(workspaceId))) {
           const result = await this.verifyProviderModels(workspaceId, provider, { maxCandidates: 10 });
           const workingIds = result.working.map((w) => w.model);
           if (workingIds.length) {
@@ -602,6 +603,7 @@ export class LlmGateway {
           cached = { at: now, models: workingIds, failedCount: result.failed.length };
           this.verifiedCatalog.set(cacheKey, cached);
         }
+        cached ??= { at: now, models: [], failedCount: 0 };
 
         const runtimeVerified = (this.verifiedModels.get(id) ?? []).filter((m) => !this.isModelCooling(id, m));
         const workingModels = [...new Set([...cached.models, ...runtimeVerified])].filter((m) => !this.isModelCooling(id, m));
@@ -848,6 +850,18 @@ export class LlmGateway {
         if (id === 'google') return googleKeys.map(({ key, keySource }) => this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder));
         const provider = byId.get(id);
         if (!provider?.apiKey) return [];
+        if (!this.usage.hasCredits(workspaceId)) {
+          return [Promise.resolve({
+            provider: id,
+            name: provider.name,
+            keySource: provider.keySource,
+            inFallbackOrder,
+            ok: false,
+            models: [{ model: provider.models.balanced, ok: false, reason: 'AI credits are empty. Top up to unlock this provider.', kind: 'credits' }],
+            suggestedTier: null,
+            summary: 'AI credits are empty. This provider is locked until the workspace is topped up.',
+          })];
+        }
         return [
           (async () => {
             const client = new OpenAiCompatibleProvider(provider as AiProviderConfig, this.fetcher);
@@ -1146,6 +1160,7 @@ export class LlmGateway {
     input: { providerId?: string | null; providerType?: 'openai' | 'google'; baseUrl?: string | null; apiKey?: string | null; model?: string | null },
   ) {
     const { provider, isAdhoc } = this.resolvePlaygroundTarget(workspaceId, input);
+    this.usage.assertProviderCanSpend(workspaceId, provider.id);
     const extraModels = input.model?.trim() ? [input.model.trim()] : [];
     const { working, failed, allDiscoveredCount } = await this.verifyProviderModels(workspaceId, provider, {
       maxCandidates: 12,
@@ -1286,7 +1301,10 @@ export class LlmGateway {
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
-    const chain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider, meta.preferredModel);
+    const configuredChain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider, meta.preferredModel);
+    const hasCredits = this.usage.hasCredits(meta.workspaceId);
+    const chain = configuredChain.filter((item) => item.id === 'google' || hasCredits);
+    if (configuredChain.length && !chain.length) this.usage.assertProviderCanSpend(meta.workspaceId, configuredChain[0]!.id);
     if (!chain.length) this.providerFor(meta.workspaceId);
     let res: LlmResponse | undefined;
     let routedVia: string | undefined;
