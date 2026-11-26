@@ -108,10 +108,6 @@ const EnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   NOTION_CLIENT_ID: z.string().optional(),
   NOTION_CLIENT_SECRET: z.string().optional(),
-  RAZORPAY_KEY_ID: z.string().optional(),
-  RAZORPAY_KEY_SECRET: z.string().optional(),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
-  INITIAL_WORKSPACE_CREDITS_USD: z.coerce.number().min(0).max(10000).default(0),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
 });
@@ -187,7 +183,6 @@ export type Config = {
   signupRatePerHour: number;
   publicBookingRatePerHour: number;
   videoMaxPerDay: number;
-  initialWorkspaceCreditsUsd: number;
   gemini: {
     apiKey?: string;
     models: { smart: string; balanced: string; economy: string };
@@ -297,7 +292,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     signupRatePerHour: e.SIGNUP_RATE_PER_HOUR,
     publicBookingRatePerHour: e.PUBLIC_BOOKING_RATE_PER_HOUR,
     videoMaxPerDay: e.VIDEO_MAX_PER_DAY,
-    initialWorkspaceCreditsUsd: e.INITIAL_WORKSPACE_CREDITS_USD,
     gemini: {
       apiKey: googleApiKey,
       models: { smart: e.GEMINI_MODEL_SMART, balanced: e.GEMINI_MODEL_BALANCED, economy: e.GEMINI_MODEL_ECONOMY },
@@ -343,9 +337,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       'github.client_secret': e.GITHUB_CLIENT_SECRET,
       'notion.client_id': e.NOTION_CLIENT_ID,
       'notion.client_secret': e.NOTION_CLIENT_SECRET,
-      'razorpay.key_id': e.RAZORPAY_KEY_ID,
-      'razorpay.key_secret': e.RAZORPAY_KEY_SECRET,
-      'razorpay.webhook_secret': e.RAZORPAY_WEBHOOK_SECRET,
     },
     endpoints: { ...DEFAULT_ENDPOINTS },
   };

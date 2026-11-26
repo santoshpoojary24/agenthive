@@ -7,7 +7,7 @@ import { AppError, badRequest, notFound } from '../../lib/errors.ts';
 import { redactString } from '../../lib/logger.ts';
 import { validateUrlShape } from '../../lib/ssrf.ts';
 import type { AuditService } from '../audit.ts';
-import { BudgetError, type UsageService } from '../usage.ts';
+import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
 import { discoverRemoteModels, staticModelsFor } from './models.ts';
 import { OpenAiCompatibleProvider } from './openai-compatible.ts';
@@ -129,10 +129,8 @@ export class LlmGateway {
 
   /** Lists workspace-added external/custom AI keys without exposing raw secrets. */
   listExternalKeys(workspaceId: string) {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
     return this.externalKeyRows(workspaceId).map((row) => {
       const dec = this.decryptExternalKey(row);
-      const locked = creditsExhausted && row.provider_id !== 'google';
       return {
         id: row.id,
         providerId: row.provider_id,
@@ -140,7 +138,6 @@ export class LlmGateway {
         baseUrl: row.base_url,
         defaultModel: row.default_model,
         enabled: Boolean(row.enabled),
-        locked,
         maskedKey: dec ? maskKey(dec) : '••••••',
         isCustom: !BUILTIN_IDS.has(row.provider_id as AiProviderId),
         createdAt: row.created_at,
@@ -163,16 +160,6 @@ export class LlmGateway {
     const rawPid = input.providerId?.trim().toLowerCase() || '';
     const isBuiltin = BUILTIN_IDS.has(rawPid as AiProviderId);
     const providerId = isBuiltin ? rawPid : rawPid && /^[a-z0-9_-]{2,40}$/.test(rawPid) ? rawPid : newId('ext', 10);
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
-    if (creditsExhausted) {
-      const isGeminiHost = /generativelanguage\.googleapis\.com/i.test(baseUrl);
-      if (providerId !== 'google' || /^sk-/.test(apiKey) || (!isGeminiHost && !this.config.allowPrivateNetwork)) {
-        throw new BudgetError(
-          'Free tier allows only your Google Gemini API key. Add Razorpay credits to add and use other AI provider keys.',
-          'credits',
-        );
-      }
-    }
     const defaultModel = input.defaultModel?.trim() || null;
     const id = newId('aik', 12);
     const now = nowIso();
@@ -234,14 +221,9 @@ export class LlmGateway {
     }
   }
 
-  /** The Gemini key this workspace's AI calls use: its own, external override, else the server's (unless credits exhausted, where only workspace key works). */
+  /** The Gemini key this workspace's AI calls use: its own, external override, else the server's. Used by the voice engine. */
   keyFor(workspaceId: string): string | undefined {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
-    const google = this.resolvedProviders(workspaceId).find((p) => p.id === 'google');
-    if (creditsExhausted) {
-      return google?.keySource === 'workspace' ? google.apiKey : (this.externalGoogleKey(workspaceId) ?? this.workspaceKey(workspaceId));
-    }
-    return google?.apiKey ?? this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
+    return this.resolvedProviders(workspaceId).find((p) => p.id === 'google')?.apiKey ?? this.workspaceKey(workspaceId) ?? this.config.gemini.apiKey;
   }
 
   /** Returns an enabled workspace-added external Google key, if present. */
@@ -262,10 +244,6 @@ export class LlmGateway {
 
   isConfigured(workspaceId: string): boolean {
     return this.providerChain(workspaceId).length > 0;
-  }
-
-  assertAvailable(workspaceId: string, provider?: string | null): void {
-    this.usage.assertCanSpend(workspaceId, null, { provider });
   }
 
   private geminiProvider(key: string): LlmProvider {
@@ -345,11 +323,17 @@ export class LlmGateway {
     overrideProvider?: string | null,
     overrideModel?: string | null,
   ): RoutedProvider[] {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const byId = new Map(resolved.map((p) => [p.id, p]));
     const googleResolved = byId.get('google');
     const googleKey = googleResolved?.apiKey;
+    if (this.injectedFactory) {
+      const key = googleKey ?? this.config.gemini.apiKey;
+      const provider = this.factory(key);
+      if (!provider || !googleResolved) return [];
+      return [{ id: 'google', config: googleResolved, provider, ...(overrideModel ? { modelOverride: overrideModel } : {}) }];
+    }
+
     const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
     const settings = row ? parseJson<{ aiProvider?: string | null; aiModel?: string | null }>(row.settings_json, {}) : {};
     const wsPreferred = settings.aiProvider ?? null;
@@ -357,36 +341,14 @@ export class LlmGateway {
 
     const cleanOverrideModel = overrideModel?.trim() || null;
     const cleanOverrideProvider = overrideProvider?.trim() || null;
-    const activeExplicitProvider = cleanOverrideProvider ?? wsPreferred;
 
-    if (creditsExhausted) {
-      if (activeExplicitProvider && activeExplicitProvider !== 'google') {
-        throw new BudgetError(
-          `Credits reached 0, so "${activeExplicitProvider}" and all non-Gemini keys are locked. Add Razorpay credits to unlock them, or use your workspace Gemini key.`,
-          'credits',
-        );
-      }
-      if (!googleResolved || googleResolved.keySource !== 'workspace' || !googleKey) {
-        return [];
-      }
-    }
-
-    if (this.injectedFactory) {
-      const key = creditsExhausted ? (googleResolved?.keySource === 'workspace' ? googleKey : undefined) : (googleKey ?? this.config.gemini.apiKey);
-      const provider = this.factory(key);
-      if (!provider || !googleResolved) return [];
-      return [{ id: 'google', config: googleResolved, provider, ...(cleanOverrideModel ? { modelOverride: cleanOverrideModel } : {}) }];
-    }
-
-    let preferred: string | null = activeExplicitProvider;
+    let preferred: string | null = cleanOverrideProvider ?? wsPreferred;
     const preferredModel = cleanOverrideModel ?? (!cleanOverrideProvider || cleanOverrideProvider === wsPreferred ? wsPreferredModel : null);
 
     // If only a model was given without a provider, try matching it to a configured provider.
     if (!preferred && preferredModel) {
       const match = resolved.find((p) =>
-        p.apiKey &&
-        (!creditsExhausted || (p.id === 'google' && p.keySource === 'workspace')) &&
-        (staticModelsFor(p, this.config.gemini).includes(preferredModel) || (this.verifiedModels.get(p.id) ?? []).includes(preferredModel)),
+        p.apiKey && (staticModelsFor(p, this.config.gemini).includes(preferredModel) || (this.verifiedModels.get(p.id) ?? []).includes(preferredModel)),
       );
       if (match) preferred = match.id;
     }
@@ -404,7 +366,6 @@ export class LlmGateway {
       const providerConfig = byId.get(id);
       const apiKey = providerConfig?.apiKey;
       if (!providerConfig || !apiKey) continue;
-      if (creditsExhausted && !(id === 'google' && providerConfig.keySource === 'workspace')) continue;
       const isPreferred = Boolean(preferred && id === preferred);
       const customModel = isPreferred && preferredModel ? preferredModel : undefined;
       const routedConfig = id === 'google'
@@ -442,16 +403,12 @@ export class LlmGateway {
 
   isProviderAvailable(workspaceId: string, id: string): boolean {
     const found = this.resolvedProviders(workspaceId).find((p) => p.id === id);
-    if (!found?.apiKey) return false;
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
-    if (creditsExhausted && !(found.id === 'google' && found.keySource === 'workspace')) return false;
-    return true;
+    return Boolean(found?.apiKey);
   }
 
   async providerStatus(workspaceId: string) {
     const usage = new Map(this.usage.byProvider(workspaceId).map((row) => [row.provider, row]));
     const budgetSummary = this.usage.summary(workspaceId);
-    const credits = this.usage.creditState(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const configs = new Map(resolved.map((p) => [p.id, p]));
     const preferred = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
@@ -469,12 +426,6 @@ export class LlmGateway {
       order.map(async (id) => {
         const provider = configs.get(id)!;
         const configured = Boolean(provider.apiKey);
-        const locked = Boolean(credits.creditsExhausted && !(id === 'google' && provider.keySource === 'workspace'));
-        const lockReason = locked
-          ? id === 'google'
-            ? 'Server Gemini key is locked at 0 credits — add your own Gemini key or top up via Razorpay.'
-            : 'Locked at 0 credits — top up via Razorpay to unlock non-Gemini keys.'
-          : null;
         const stats = usage.get(id);
         const defaultModel = id === 'google' ? this.config.gemini.models[tier] : provider.models[tier];
         return {
@@ -485,15 +436,10 @@ export class LlmGateway {
           models: staticModelsFor(provider, this.config.gemini),
           configured,
           isExternal: provider.isExternal,
-          keySource: provider.keySource,
-          locked,
-          lockReason,
           preferred: preferredProvider === id,
-          quota: locked
-            ? { kind: 'not_configured' as const, unit: 'tokens' as const, used: null, limit: null, remaining: null, percentUsed: null, message: lockReason! }
-            : configured
-              ? await this.liveQuota(provider as AiProviderConfig, stats)
-              : { kind: 'not_configured' as const, unit: 'tokens' as const, used: null, limit: null, remaining: null, percentUsed: null, message: 'Add a key in Render or below.' },
+          quota: configured
+            ? await this.liveQuota(provider as AiProviderConfig, stats)
+            : { kind: 'not_configured' as const, unit: 'tokens' as const, used: null, limit: null, remaining: null, percentUsed: null, message: 'Add a key in Render or below.' },
           usage: {
             calls: stats?.calls ?? 0,
             tokensIn: stats?.tokensIn ?? 0,
@@ -517,7 +463,6 @@ export class LlmGateway {
         spentUsd: budgetSummary.spentUsd,
         remainingUsd: budgetSummary.budgetUsd > 0 ? Math.max(0, budgetSummary.budgetUsd - budgetSummary.spentUsd) : null,
       },
-      credits,
       preferredProvider,
       preferredModel,
       order,
@@ -624,7 +569,6 @@ export class LlmGateway {
     const parsed = row ? parseJson<{ aiProvider?: string | null; aiModel?: string | null }>(row.settings_json, {}) : {};
     const preferredProvider = parsed.aiProvider ?? null;
     const preferredModel = parsed.aiModel ?? null;
-    const credits = this.usage.creditState(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const byId = new Map(resolved.map((p) => [p.id, p]));
     const ids = [...new Set([...this.config.aiProviders.order, ...resolved.map((p) => p.id)])];
@@ -634,15 +578,12 @@ export class LlmGateway {
       ids.map(async (id) => {
         const provider = byId.get(id)!;
         const configured = Boolean(provider.apiKey);
-        const locked = Boolean(credits.creditsExhausted && !(id === 'google' && provider.keySource === 'workspace'));
         if (!configured) {
           return {
             id,
             name: provider.name,
             configured: false,
             isExternal: provider.isExternal,
-            keySource: provider.keySource,
-            locked,
             defaultModel: '',
             workingModels: [] as string[],
             models: [] as string[],
@@ -668,10 +609,8 @@ export class LlmGateway {
         return {
           id,
           name: provider.name,
-          configured: !locked,
+          configured: true,
           isExternal: provider.isExternal,
-          keySource: provider.keySource,
-          locked,
           defaultModel: workingModels[0] ?? '',
           workingModels,
           models: workingModels,
@@ -679,7 +618,7 @@ export class LlmGateway {
         };
       }),
     );
-    return { preferredProvider, preferredModel, creditsExhausted: credits.creditsExhausted, nonGeminiLocked: credits.nonGeminiLocked, providers };
+    return { preferredProvider, preferredModel, providers };
   }
 
   private markModelWorking(id: string, model: string): void {
@@ -883,7 +822,6 @@ export class LlmGateway {
 
   /** Tests every configured provider key independently (including workspace external/custom keys), without using the normal fallback chain. */
   async diagnose(workspaceId: string): Promise<KeyDiagnosis> {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const byId = new Map(resolved.map((p) => [p.id, p]));
     const workspaceGoogleKey = this.workspaceKey(workspaceId);
@@ -907,38 +845,9 @@ export class LlmGateway {
     const results = await Promise.all(
       ids.flatMap((id): Promise<ProviderKeyDiagnosis>[] => {
         const inFallbackOrder = this.config.aiProviders.order.includes(id as AiProviderId) || customIds.includes(id);
-        if (id === 'google') {
-          return googleKeys.map(({ key, keySource }) =>
-            creditsExhausted && keySource !== 'workspace'
-              ? Promise.resolve({
-                  provider: 'google',
-                  name: 'Google Gemini (Server)',
-                  keySource,
-                  inFallbackOrder,
-                  ok: false,
-                  models: [],
-                  suggestedTier: null,
-                  summary: 'Locked at 0 credits — add your own Gemini key or top up via Razorpay.',
-                })
-              : this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder),
-          );
-        }
+        if (id === 'google') return googleKeys.map(({ key, keySource }) => this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder));
         const provider = byId.get(id);
         if (!provider?.apiKey) return [];
-        if (creditsExhausted) {
-          return [
-            Promise.resolve({
-              provider: id,
-              name: provider.name,
-              keySource: provider.keySource,
-              inFallbackOrder,
-              ok: false,
-              models: [],
-              suggestedTier: null,
-              summary: 'Locked at 0 credits — top up via Razorpay to unlock.',
-            }),
-          ];
-        }
         return [
           (async () => {
             const client = new OpenAiCompatibleProvider(provider as AiProviderConfig, this.fetcher);
@@ -1117,7 +1026,6 @@ export class LlmGateway {
 
   /** Discovers models on every configured API key (including workspace external/custom keys) and probes candidates to find which models actually work. */
   async discoverWorkingModels(workspaceId: string): Promise<KeyDiagnosis> {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
     const resolved = this.resolvedProviders(workspaceId);
     const byId = new Map(resolved.map((p) => [p.id, p]));
     const workspaceGoogleKey = this.workspaceKey(workspaceId);
@@ -1141,37 +1049,10 @@ export class LlmGateway {
       ids.flatMap((id): Promise<ProviderKeyDiagnosis>[] => {
         const inFallbackOrder = this.config.aiProviders.order.includes(id as AiProviderId) || customIds.includes(id);
         if (id === 'google') {
-          return googleKeys.map(({ key, keySource }) =>
-            creditsExhausted && keySource !== 'workspace'
-              ? Promise.resolve({
-                  provider: 'google',
-                  name: 'Google Gemini (Server)',
-                  keySource,
-                  inFallbackOrder,
-                  ok: false,
-                  models: [],
-                  suggestedTier: null,
-                  summary: 'Locked at 0 credits — add your own Gemini key or top up via Razorpay.',
-                })
-              : this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder),
-          );
+          return googleKeys.map(({ key, keySource }) => this.diagnoseGemini(workspaceId, key, keySource, inFallbackOrder));
         }
         const provider = byId.get(id);
         if (!provider?.apiKey) return [];
-        if (creditsExhausted) {
-          return [
-            Promise.resolve({
-              provider: id,
-              name: provider.name,
-              keySource: provider.keySource,
-              inFallbackOrder,
-              ok: false,
-              models: [],
-              suggestedTier: null,
-              summary: 'Locked at 0 credits — top up via Razorpay to unlock.',
-            }),
-          ];
-        }
         return [
           (async () => {
             const { working, failed } = await this.verifyProviderModels(workspaceId, provider, { maxCandidates: 10 });
@@ -1218,14 +1099,10 @@ export class LlmGateway {
     const pid = input.providerId?.trim() || '';
     const requestedModel = input.model?.trim() || '';
 
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
     if (adhocKey) {
       const builtin = pid ? this.config.aiProviders.providers.find((p) => p.id === pid) : undefined;
       const rawUrl = input.baseUrl?.trim() || builtin?.baseUrl || '';
       const isGoogle = input.providerType === 'google' || (pid === 'google' && !input.baseUrl?.trim()) || rawUrl.includes('generativelanguage.googleapis.com');
-      if (creditsExhausted && !isGoogle) {
-        throw new BudgetError('Credits reached 0. External non-Gemini API keys are locked — top up via Razorpay to unlock or test a Gemini key.', 'credits');
-      }
       const finalUrl = isGoogle
         ? (rawUrl ? validateUrlShape(rawUrl, { allowHttp: this.config.allowPrivateNetwork, allowPrivate: this.config.allowPrivateNetwork }).toString().replace(/\/+$/, '') : DEFAULT_ENDPOINTS.gemini)
         : (() => {
@@ -1250,14 +1127,6 @@ export class LlmGateway {
     if (pid) {
       const saved = this.resolvedProviders(workspaceId).find((p) => p.id === pid);
       if (!saved?.apiKey) throw badRequest('Selected provider has no API key configured.');
-      if (creditsExhausted && !(saved.id === 'google' && saved.keySource === 'workspace')) {
-        throw new BudgetError(
-          saved.id === 'google'
-            ? 'Credits reached 0, so the shared server Gemini key is locked. Add your own Gemini key or top up via Razorpay.'
-            : `Credits reached 0, so "${saved.name}" is locked. Top up via Razorpay to unlock it, or use your workspace Gemini key.`,
-          'credits',
-        );
-      }
       const dm = requestedModel || saved.model;
       return {
         provider: {
@@ -1416,7 +1285,7 @@ export class LlmGateway {
 
   /** Metered call: enforces kill switch + budgets before, records usage after. */
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
-    this.usage.assertCanSpend(meta.workspaceId, meta.agentId, { provider: meta.preferredProvider });
+    this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
     const chain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider, meta.preferredModel);
     if (!chain.length) this.providerFor(meta.workspaceId);
     let res: LlmResponse | undefined;
@@ -1508,11 +1377,9 @@ export class LlmGateway {
   }
 
   private googleProviderFor(workspaceId: string): LlmProvider | null {
-    const { creditsExhausted } = this.usage.creditState(workspaceId);
-    const google = this.resolvedProviders(workspaceId).find((p) => p.id === 'google');
-    if (!google?.apiKey) return null;
-    if (creditsExhausted && google.keySource !== 'workspace') return null;
-    if (this.injectedFactory) return this.factory(google.apiKey);
-    return this.geminiProvider(google.apiKey);
+    const key = this.resolvedProviders(workspaceId).find((p) => p.id === 'google')?.apiKey;
+    if (!key) return null;
+    if (this.injectedFactory) return this.factory(key);
+    return this.geminiProvider(key);
   }
 }

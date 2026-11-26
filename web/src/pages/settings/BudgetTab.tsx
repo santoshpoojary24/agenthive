@@ -1,21 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Lock, Plus, Wallet } from 'lucide-react';
 import { useWs } from '../../lib/session';
 import { useAction, useWQuery } from '../../lib/query';
-import { money, timeAgo } from '../../lib/format';
-import { amountField, formatCreditDelta, formatWalletMoney, toUsd, useCurrency, usdFromField } from '../../lib/currency';
+import { money } from '../../lib/format';
+import { amountField, toUsd, useCurrency, usdFromField } from '../../lib/currency';
 import { CurrencyCard } from './CurrencyCard';
-import type { BillingSummary, Usage } from '../../lib/types';
-import { RazorpayTopupModal } from '../../shell/CreditsWallet';
-import { Button, ErrorState, Field, Input, Loading, Meter, Notice, Pill } from '../../ui/kit';
+import type { Usage } from '../../lib/types';
+import { Button, ErrorState, Field, Input, Loading, Meter, Notice } from '../../ui/kit';
 import { Card, ReadOnlyNotice } from './shared';
 
 export function BudgetTab() {
   const { ws, api, can, refresh } = useWs();
   const admin = can('admin');
   const usage = useWQuery<Usage>('/usage', { poll: 20_000 });
-  const billing = useWQuery<BillingSummary>('/billing', { poll: 10_000 });
-  const [topupOpen, setTopupOpen] = useState(false);
   const cur = useCurrency();
   const fieldOf = () => (ws.monthlyBudgetUsd ? amountField(ws.monthlyBudgetUsd) : '');
   const [budget, setBudget] = useState(fieldOf);
@@ -29,72 +25,12 @@ export function BudgetTab() {
   if (usage.isLoading) return <Loading />;
   if (usage.isError) return <ErrorState error={usage.error} retry={() => usage.refetch()} />;
   const u = usage.data!;
-  const b = billing.data;
-  const walletUsd = b?.balanceUsd ?? ws.creditBalanceUsd ?? 0;
-  const creditsExhausted = walletUsd <= 0;
   const pct = u.budgetUsd > 0 ? u.spentUsd / u.budgetUsd : 0;
   const maxDay = Math.max(0.0001, ...u.byDay.map((d) => d.costUsd));
   const maxAgent = Math.max(0.0001, ...u.byAgent.map((a) => a.costUsd));
   return (
     <div className="space-y-5">
       {!admin && <ReadOnlyNotice />}
-      {creditsExhausted && (
-        <Notice
-          tone={ws.ownGeminiKey ? 'signal' : 'danger'}
-          title={ws.ownGeminiKey ? 'Credits exhausted — non-Gemini keys are locked' : 'Credits exhausted — AI stopped'}
-        >
-          {ws.ownGeminiKey
-            ? 'Your workspace Gemini API key is still working, while NVIDIA/OpenRouter/external keys and shared server keys are locked until you add credits via Razorpay Test Mode.'
-            : 'Add credits via Razorpay Test Mode (or add your own Gemini API key in Settings → AI) so your team can run AI tasks again.'}
-        </Notice>
-      )}
-      <Card
-        title="AI credits wallet (Razorpay Test Mode)"
-        hint="Credits deduct in real time as AI runs. When credits reach 0, all non-Gemini keys lock and only a workspace Gemini key can continue."
-        footer={
-          admin && (
-            <Button variant="primary" icon={<Plus size={15} />} onClick={() => setTopupOpen(true)} data-testid="budget-add-credits-btn">
-              Add credits (Razorpay Test)
-            </Button>
-          )
-        }
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              {creditsExhausted ? <Lock size={18} className="text-danger" /> : <Wallet size={18} className="text-brand" />}
-              <span className="num text-3xl font-semibold" data-testid="budget-wallet-balance">
-                {formatWalletMoney(walletUsd, cur.code, cur.rate)}
-              </span>
-              <Pill tone={creditsExhausted ? 'danger' : 'ok'}>
-                {creditsExhausted ? (ws.ownGeminiKey ? 'Locked · Gemini only' : 'Stopped') : 'Unlocked'}
-              </Pill>
-            </div>
-            <p className="mt-1 text-xs text-muted">
-              ${walletUsd.toFixed(4)} USD · Razorpay mode: {b?.razorpayMode === 'razorpay_test' ? 'Test API (rzp_test)' : 'Built-in Test Simulator'}
-            </p>
-          </div>
-        </div>
-        {b && b.transactions.length > 0 && (
-          <div className="mt-3 border-t border-line pt-3">
-            <div className="mb-1.5 text-xs font-medium text-muted">Recent credit deductions &amp; top-ups</div>
-            <ul className="max-h-48 divide-y divide-line overflow-y-auto text-xs">
-              {b.transactions.slice(0, 10).map((tx) => (
-                <li key={tx.id} className="flex items-center justify-between gap-2 py-1.5">
-                  <div className="min-w-0 truncate">
-                    <span className="font-medium text-ink">{tx.description}</span>{' '}
-                    <span className="text-faint">· {timeAgo(tx.createdAt)}</span>
-                  </div>
-                  <span className={tx.amountUsd < 0 ? 'num shrink-0 font-medium text-danger' : 'num shrink-0 font-medium text-ok'}>
-                    {formatCreditDelta(tx.amountUsd, cur.code, cur.rate)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </Card>
-      <RazorpayTopupModal open={topupOpen} onClose={() => setTopupOpen(false)} />
       {u.budgetUsd > 0 && pct >= 1 && (
         <Notice tone="danger" title="Monthly limit reached">
           Your AI team has stopped using AI until next month or until you raise the limit. Customer messages are still saved in your inbox.

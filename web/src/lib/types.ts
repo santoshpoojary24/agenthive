@@ -20,9 +20,6 @@ export interface Workspace {
   aiProvider: string | null;
   aiModel: string | null;
   monthlyBudgetUsd: number;
-  creditBalanceUsd: number;
-  creditsExhausted: boolean;
-  nonGeminiLocked: boolean;
   paused: boolean;
   ownGeminiKey: boolean;
   aiKeySource: 'workspace' | 'platform' | 'none' | string;
@@ -486,48 +483,4 @@ export interface PackResult {
   docs: { id: string; name: string; created: boolean }[];
   bookingPrefilled: boolean;
   next: string[];
-}
-
-export interface CreditTransaction {
-  id: string;
-  orderId: string | null;
-  kind: 'topup' | 'deduction' | 'adjustment' | string;
-  amountUsd: number;
-  balanceAfterUsd: number;
-  description: string;
-  provider: string | null;
-  model: string | null;
-  purpose: string | null;
-  createdAt: string;
-}
-
-export interface CreditOrder {
-  id: string;
-  providerOrderId: string;
-  providerPaymentId: string | null;
-  mode: 'razorpay_test' | 'sandbox_test' | string;
-  amountInr: number;
-  amountPaise: number;
-  amountUsd: number;
-  currency: string;
-  status: 'created' | 'paid' | 'failed' | string;
-  method: string | null;
-  checkoutUrl: string | null;
-  createdAt: string;
-  paidAt: string | null;
-}
-
-export interface BillingSummary {
-  balanceUsd: number;
-  creditsExhausted: boolean;
-  nonGeminiLocked: boolean;
-  ownGeminiKey: boolean;
-  razorpayConfigured: boolean;
-  razorpayMode: 'razorpay_test' | 'sandbox_test';
-  testModeOnly: boolean;
-  liveKeyBlocked: boolean;
-  keyIdPreview: string;
-  webhookConfigured: boolean;
-  transactions: CreditTransaction[];
-  orders: CreditOrder[];
 }

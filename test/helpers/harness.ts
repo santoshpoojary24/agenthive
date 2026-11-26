@@ -90,7 +90,6 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
     allowSignup: true,
     signupRatePerHour: 100_000,
     publicBookingRatePerHour: 100_000,
-    initialWorkspaceCreditsUsd: 25,
     endpoints: world.endpoints(),
     platform: { 'meta.app_secret': META_APP_SECRET },
     gemini: { apiKey: 'test-key-not-used', models: { smart: 'gemini-4-argon', balanced: 'gemini-3.8-flash', economy: 'gemini-3.5-flash-lite' }, fallbackModels: ['gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'], embeddingModel: 'x', liveModel: 'gemini-3.8-live', videoModel: 'gemini-omni-1.1-flash', liveUrl: live.url() },

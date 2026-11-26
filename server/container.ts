@@ -39,7 +39,6 @@ import { PracticeService } from './services/practice.ts';
 import { PlatformSettings } from './services/settings.ts';
 import { WsSettings } from './services/ws-settings.ts';
 import { UsageService } from './services/usage.ts';
-import { BillingService } from './services/billing.ts';
 import { WebhookService } from './services/webhooks.ts';
 import { WorkspaceService } from './services/workspaces.ts';
 import { VoiceService } from './voice/service.ts';
@@ -55,7 +54,6 @@ export interface Services {
   settings: PlatformSettings;
   notifications: NotificationService;
   usage: UsageService;
-  billing: BillingService;
   llm: LlmGateway;
   queue: JobQueue;
   knowledge: KnowledgeService;
@@ -121,7 +119,6 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   const settings = new PlatformSettings(db, box, config);
   const notifications = new NotificationService(db);
   const usage = new UsageService(db, notifications);
-  const billing = new BillingService(db, config, settings, audit, usage, notifications, fetcher, log.child({ c: 'billing' }));
   const llm = new LlmGateway(db, box, config, usage, opts.llmFactory, fetcher);
   const queue = new JobQueue(db, log.child({ c: 'queue' }), config.workerConcurrency, opts.queuePollMs ?? 400);
   const knowledge = new KnowledgeService(db, llm, config, log.child({ c: 'knowledge' }));
@@ -174,7 +171,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   const auth = new AuthService(db, config, audit);
   const compliance = new ComplianceService(db, config, audit);
   const security = new SecurityService(db, config, box, audit, auth);
-  const workspaces = new WorkspaceService(db, box, audit, agents, llm, usage, notifications, connections, media, config.initialWorkspaceCreditsUsd);
+  const workspaces = new WorkspaceService(db, box, audit, agents, llm, usage, notifications, connections, media);
   const accountDeletion = new AccountDeletionService(db, config, box, audit, security, workspaces, fetcher, log.child({ c: 'account_deletion' }));
   const agency = new AgencyService(db, workspaces, inbox, approvals, usage, packs, wsSettings);
   const devAccess = new DevAccess(db, box, config, audit, workspaces);
@@ -200,7 +197,6 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
     settings,
     notifications,
     usage,
-    billing,
     llm,
     queue,
     knowledge,

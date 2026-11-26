@@ -15,9 +15,6 @@ export const PLATFORM_KEYS = [
   'github.client_secret',
   'notion.client_id',
   'notion.client_secret',
-  'razorpay.key_id',
-  'razorpay.key_secret',
-  'razorpay.webhook_secret',
 ] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];
 
@@ -70,7 +67,7 @@ export class PlatformSettings {
     const out: Record<string, { configured: boolean; source: 'env' | 'admin' | 'unset'; preview?: string }> = {};
     for (const k of PLATFORM_KEYS) {
       const v = this.get(k);
-      const isId = k.endsWith('client_id') || k.endsWith('app_id') || k.endsWith('key_id');
+      const isId = k.endsWith('client_id') || k.endsWith('app_id');
       out[k] = { configured: Boolean(v), source: this.source(k), preview: v && isId ? v : v ? `••••${v.slice(-4)}` : undefined };
     }
     return out;

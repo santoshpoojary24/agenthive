@@ -254,7 +254,6 @@ export class AssistantService {
       this.setAiModel(workspaceId, user.id, conversationId, modelOpts);
       conv = this.conversation(workspaceId, user.id, conversationId);
     }
-    this.d.llm.assertAvailable(workspaceId, conv.ai_provider);
     if (!this.d.llm.isConfigured(workspaceId)) throw new AppError(503, 'ai_not_configured', 'The Assistant needs an AI key. Add your Gemini API key in Settings → AI, then ask again.');
     this.failStuck(conv.id);
     if (this.d.db.get(`SELECT 1 AS x FROM assistant_messages WHERE conversation_id = ? AND status = 'working'`, conv.id)) throw new AppError(409, 'conflict', 'The Assistant is still answering. Wait for it to finish.');
@@ -371,11 +370,7 @@ export class AssistantService {
   }
 
   private explain(e: unknown): string {
-    if (e instanceof BudgetError) {
-      if (e.scope === 'paused') return 'Your AI team is paused, so the Assistant is paused too. Resume it from the top bar and ask again.';
-      if (e.scope === 'credits') return e.message;
-      return 'Your monthly AI budget is used up. Raise it in Settings → AI budget, then ask again.';
-    }
+    if (e instanceof BudgetError) return e.scope === 'paused' ? 'Your AI team is paused, so the Assistant is paused too. Resume it from the top bar and ask again.' : 'Your monthly AI budget is used up. Raise it in Settings → AI budget, then ask again.';
     if (e instanceof LlmError) {
       if (e.kind === 'auth') return `${e.message} Check your AI keys in Settings → AI.`;
       if (e.kind === 'rate_limit') return `${e.message} Switch provider/model above or check Settings → AI → Test all keys.`;

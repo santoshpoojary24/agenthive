@@ -1,10 +1,8 @@
-import { useState } from 'react';
 import { CheckCircle2, CircleAlert } from 'lucide-react';
 import { api } from '../../lib/api';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { dateTime, timeAgo } from '../../lib/format';
 import { Button, CopyButton, ErrorState, Field, Input, Loading, Notice, Pill } from '../../ui/kit';
-import { useToast } from '../../ui/toast';
 import { Card } from './shared';
 
 interface Health {
@@ -12,7 +10,6 @@ interface Health {
   lastError: { at: string; detail: string | null } | null;
 }
 interface Platform {
-  settings: Record<string, { configured: boolean; source: string; preview?: string }>;
   webhooks: { publicUrl: string; https: boolean; metaVerifyToken: string; metaAppSecretConfigured: boolean; instagramCallbackUrl: string; whatsappCallbackUrl: string; instagram: Health; whatsapp: Health; telegram: Health };
   recentWebhookEvents: { provider: string; kind: string; ok: boolean; detail: string | null; at: string }[];
   queue: { status: string; c: number }[];
@@ -86,90 +83,6 @@ function SafetyCheckCard() {
   );
 }
 
-function RazorpayPlatformCard({ p }: { p: Platform }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [keyId, setKeyId] = useState('');
-  const [keySecret, setKeySecret] = useState('');
-  const [webhookSecret, setWebhookSecret] = useState('');
-  const keySetting = p.settings?.['razorpay.key_id'];
-  const secretSetting = p.settings?.['razorpay.key_secret'];
-  const webhookSetting = p.settings?.['razorpay.webhook_secret'];
-  const webhookUrl = `${p.webhooks.publicUrl.replace(/\/$/, '')}/webhooks/razorpay`;
-
-  const save = useMutation({
-    mutationFn: async (values: Record<string, string | null>) => api.put('/admin/platform', { values }),
-    onSuccess: () => {
-      toast.show('Razorpay test credentials saved.', 'ok');
-      setKeyId('');
-      setKeySecret('');
-      setWebhookSecret('');
-      qc.invalidateQueries({ queryKey: ['platform'] });
-    },
-    onError: (e: Error) => toast.show(e.message, 'error'),
-  });
-
-  return (
-    <Card
-      title="Razorpay Test Mode Gateway"
-      hint="Configure Razorpay Test Mode credentials (rzp_test_...). Live keys (rzp_live_) are blocked. Without API keys, workspaces use the built-in Razorpay Test Simulator."
-    >
-      <div className="space-y-3 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <Pill tone={keySetting?.configured && secretSetting?.configured ? 'ok' : 'signal'}>
-            {keySetting?.configured && secretSetting?.configured ? `Test API active (${keySetting.preview ?? 'rzp_test'})` : 'Built-in Test Simulator active'}
-          </Pill>
-          {webhookSetting?.configured && <Pill tone="ok">Webhook secret set</Pill>}
-        </div>
-        <Field label="Razorpay webhook URL">
-          <div className="flex gap-1.5">
-            <Input readOnly value={webhookUrl} className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
-            <CopyButton text={webhookUrl} size="md" />
-          </div>
-        </Field>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Test Key ID" hint={keySetting?.preview ? `Current: ${keySetting.preview}` : 'Starts with rzp_test_'}>
-            <Input value={keyId} onChange={(e) => setKeyId(e.target.value)} placeholder="rzp_test_..." />
-          </Field>
-          <Field label="Test Key Secret" hint={secretSetting?.configured ? `Saved (${secretSetting.preview})` : 'From Razorpay Test Dashboard'}>
-            <Input type="password" value={keySecret} onChange={(e) => setKeySecret(e.target.value)} placeholder="Enter key secret" />
-          </Field>
-          <Field label="Webhook Secret (optional)" hint={webhookSetting?.configured ? `Saved (${webhookSetting.preview})` : 'For /webhooks/razorpay'}>
-            <Input type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder="Webhook secret" />
-          </Field>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            loading={save.isPending}
-            disabled={!keyId.trim() && !keySecret.trim() && !webhookSecret.trim()}
-            onClick={() => {
-              const values: Record<string, string | null> = {};
-              if (keyId.trim()) values['razorpay.key_id'] = keyId.trim();
-              if (keySecret.trim()) values['razorpay.key_secret'] = keySecret.trim();
-              if (webhookSecret.trim()) values['razorpay.webhook_secret'] = webhookSecret.trim();
-              save.mutate(values);
-            }}
-          >
-            Save Razorpay test keys
-          </Button>
-          {(keySetting?.configured || secretSetting?.configured) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={save.isPending}
-              onClick={() => save.mutate({ 'razorpay.key_id': null, 'razorpay.key_secret': null, 'razorpay.webhook_secret': null })}
-            >
-              Clear keys (use simulator)
-            </Button>
-          )}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
 export function PlatformTab() {
   const q = useQuery({ queryKey: ['platform'], queryFn: () => api.get<Platform>('/admin/platform'), refetchInterval: 15_000 });
   if (q.isLoading) return <Loading />;
@@ -184,8 +97,6 @@ export function PlatformTab() {
       </Notice>
 
       <SafetyCheckCard />
-
-      <RazorpayPlatformCard p={p} />
 
       <Card title="Health" hint="What this server needs to reach customers and sign people in.">
         <ul className="divide-y divide-line text-sm">

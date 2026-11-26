@@ -6,9 +6,7 @@ export interface AiModelProviderOption {
   id: string;
   name: string;
   configured: boolean;
-  locked?: boolean;
   isExternal?: boolean;
-  keySource?: string;
   defaultModel: string;
   workingModels?: string[];
   models: string[];
@@ -18,8 +16,6 @@ export interface AiModelProviderOption {
 export interface AiModelCatalogResponse {
   preferredProvider: string | null;
   preferredModel: string | null;
-  creditsExhausted?: boolean;
-  nonGeminiLocked?: boolean;
   providers: AiModelProviderOption[];
 }
 
@@ -88,12 +84,8 @@ export function AiModelPicker({
         >
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
-            <option key={p.id} value={p.id} disabled={!p.configured || p.locked}>
-              {p.locked
-                ? `${p.name} (Locked · Free tier)`
-                : p.configured
-                  ? `${p.name}${p.isExternal ? ' (External)' : ''}`
-                  : `${p.name} (no key)`}
+            <option key={p.id} value={p.id} disabled={!p.configured}>
+              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (no key)`}
             </option>
           ))}
         </select>
@@ -152,12 +144,8 @@ export function AiModelPicker({
         <Select value={provider} onChange={(e) => handleProviderChange(e.target.value)} disabled={disabled || catalog.isLoading}>
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
-            <option key={p.id} value={p.id} disabled={!p.configured || p.locked}>
-              {p.locked
-                ? `${p.name} (Locked · Free tier)`
-                : p.configured
-                  ? `${p.name}${p.isExternal ? ' (External)' : ''}`
-                  : `${p.name} (key not configured)`}
+            <option key={p.id} value={p.id} disabled={!p.configured}>
+              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (key not configured)`}
             </option>
           ))}
         </Select>
