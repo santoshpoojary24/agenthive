@@ -336,5 +336,62 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
   );
   r.get('/usage', viewer, (req, res) => res.json(svc.usage.summary(req.ws!.id)));
 
+  /* ------------------------------ Razorpay billing & live credits ------------------------------ */
+  r.get('/billing', viewer, (req, res) => res.json(svc.billing.summary(req.ws!.id)));
+
+  r.get('/billing/stream', viewer, (req, res) => {
+    const id = req.ws!.id;
+    res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+    res.setHeader('cache-control', 'no-cache, no-transform');
+    res.setHeader('connection', 'keep-alive');
+    res.flushHeaders?.();
+    const initial = svc.usage.creditState(id);
+    res.write(`event: credits\ndata: ${JSON.stringify({ ...initial, deltaUsd: 0, kind: 'snapshot', at: new Date().toISOString() })}\n\n`);
+    const off = svc.usage.onCreditChange(id, (ev) => {
+      res.write(`event: credits\ndata: ${JSON.stringify(ev)}\n\n`);
+    });
+    const hb = setInterval(() => res.write(': ping\n\n'), 20_000);
+    hb.unref?.();
+    req.on('close', () => {
+      clearInterval(hb);
+      off();
+    });
+  });
+
+  r.post(
+    '/billing/razorpay/order',
+    admin,
+    h(async (req, res) => {
+      const b = parse(
+        z.object({
+          amountInr: z.number().min(10).max(100_000),
+          fxRatePerUsd: z.number().positive().max(100_000).optional(),
+        }),
+        req.body,
+      );
+      res.status(201).json(await svc.billing.createRazorpayOrder(req.ws!.id, req.user!.id, b, actorOf(req)));
+    }),
+  );
+
+  r.post(
+    '/billing/razorpay/verify',
+    admin,
+    h(async (req, res) => {
+      const b = parse(
+        z.object({
+          orderId: z.string().min(4).max(80),
+          providerPaymentId: z.string().max(100).optional(),
+          razorpaySignature: z.string().max(256).optional(),
+          testCheckoutToken: z.string().max(256).optional(),
+          method: z.string().max(64).optional(),
+          simulateFailure: z.boolean().optional(),
+          failureReason: z.string().max(200).optional(),
+        }),
+        req.body,
+      );
+      res.json(await svc.billing.verifyRazorpayPayment(req.ws!.id, actorOf(req), b));
+    }),
+  );
+
   return r;
 }

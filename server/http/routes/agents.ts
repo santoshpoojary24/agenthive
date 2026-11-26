@@ -36,6 +36,7 @@ export function agentRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddl
   const admin = mw.workspace('admin');
 
   const needAi = (ws: string) => {
+    svc.usage.assertCanSpend(ws);
     if (!svc.llm.isConfigured(ws)) throw new AppError(503, 'ai_not_configured', 'Add a Gemini API key in Settings → AI so your AI employees can think.');
   };
 

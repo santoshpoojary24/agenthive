@@ -1,4 +1,4 @@
-import { forwardRef, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useId, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import clsx from 'clsx';
 import { Check, Copy, Loader2 } from 'lucide-react';
 import { useToast } from './toast';
@@ -138,9 +138,9 @@ const tones: Record<Tone, string> = {
   ok: 'bg-ok-tint text-ok border-transparent',
   info: 'bg-info-tint text-info border-transparent',
 };
-export function Pill({ tone = 'neutral', children, className, dot, title }: { tone?: Tone; children: ReactNode; className?: string; dot?: boolean; title?: string }) {
+export function Pill({ tone = 'neutral', children, className, dot, title, ...rest }: { tone?: Tone; children: ReactNode; className?: string; dot?: boolean; title?: string } & HTMLAttributes<HTMLSpanElement>) {
   return (
-    <span title={title} className={clsx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium', tones[tone], className)}>
+    <span {...rest} title={title} className={clsx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium', tones[tone], className)}>
       {dot && <span className="size-1.5 rounded-full bg-current" />}
       {children}
     </span>
@@ -247,11 +247,11 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
   );
 }
 
-export function Notice({ tone = 'info', title, children, action, className }: { tone?: 'info' | 'signal' | 'danger' | 'ok'; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }) {
+export function Notice({ tone = 'info', title, children, action, className, ...rest }: { tone?: 'info' | 'signal' | 'danger' | 'ok'; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) {
   const bar = { info: 'bg-info', signal: 'bg-signal', danger: 'bg-danger', ok: 'bg-ok' }[tone];
   const bg = { info: 'bg-info-tint', signal: 'bg-signal-tint', danger: 'bg-danger-tint', ok: 'bg-ok-tint' }[tone];
   return (
-    <div className={clsx('relative flex flex-wrap items-center gap-x-4 gap-y-2 overflow-hidden rounded-lg py-2.5 pl-5 pr-3.5 text-sm', bg, className)} role={tone === 'danger' ? 'alert' : undefined}>
+    <div {...rest} className={clsx('relative flex flex-wrap items-center gap-x-4 gap-y-2 overflow-hidden rounded-lg py-2.5 pl-5 pr-3.5 text-sm', bg, className)} role={tone === 'danger' ? 'alert' : undefined}>
       <span className={clsx('absolute inset-y-0 left-0 w-1', bar)} />
       <div className="min-w-0 flex-1">
         {title && <div className="font-semibold">{title}</div>}

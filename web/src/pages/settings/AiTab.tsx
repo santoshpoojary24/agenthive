@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, FlaskConical, Play, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, ExternalLink, FlaskConical, KeyRound, Lock, Play, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
 import { useWs } from '../../lib/session';
 import { useAction, useWQuery } from '../../lib/query';
-import { Button, ErrorState, Field, Input, Loading, Notice, Radio, Select, Textarea } from '../../ui/kit';
+import { RazorpayTopupModal } from '../../shell/CreditsWallet';
+import { Button, ErrorState, Field, Input, Loading, Notice, Pill, Radio, Select, Textarea } from '../../ui/kit';
 import { AiModelPicker, useAiModelCatalog } from '../../ui/AiModelPicker';
 import { useConfirm } from '../../ui/overlay';
 import { Card, ReadOnlyNotice } from './shared';
@@ -19,6 +20,9 @@ interface AiProviderStatus {
   model: string;
   configured: boolean;
   isExternal?: boolean;
+  keySource?: 'workspace' | 'server' | string;
+  locked?: boolean;
+  lockReason?: string | null;
   preferred: boolean;
   dashboardUrl: string;
   quota: {
@@ -52,6 +56,7 @@ interface ExternalAiKeyRow {
   baseUrl: string;
   defaultModel: string | null;
   enabled: boolean;
+  locked?: boolean;
   maskedKey: string;
   isCustom: boolean;
   createdAt: string;
@@ -103,6 +108,7 @@ interface AiProviderStatusResponse {
   month: string;
   fetchedAt?: string;
   budget?: { budgetUsd: number; spentUsd: number; remainingUsd: number | null };
+  credits?: { balanceUsd: number; creditsExhausted: boolean; nonGeminiLocked: boolean; ownGeminiKey: boolean };
   preferredProvider: string | null;
   order: string[];
   providers: AiProviderStatus[];
@@ -124,9 +130,20 @@ export function AiTab() {
   const [tier, setTier] = useState(ws.aiTier);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(ws.aiProvider);
   const [selectedModel, setSelectedModel] = useState<string | null>(ws.aiModel);
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin, poll: 15_000 });
   const externalKeysQuery = useWQuery<{ keys: ExternalAiKeyRow[] }>('/ai/keys', { enabled: admin });
   const modelCatalog = useAiModelCatalog(admin);
+
+  const saveGeminiKey = useAction((key: string | null) => api.put('/ai-key', { key }), {
+    success: 'Workspace Gemini API key updated.',
+    invalidate: ['/ai/providers', '/ai/models', '/billing'],
+    onSuccess: () => {
+      setGeminiKeyInput('');
+      refresh();
+    },
+  });
   useEffect(() => {
     setSelectedProvider(ws.aiProvider);
     setSelectedModel(ws.aiModel);
@@ -268,10 +285,41 @@ export function AiTab() {
   const fallbackRanks = new Map(configuredOrder.slice(1).map((id, index) => [id, index + 1]));
   const fetchedTime = providerStatus.data?.fetchedAt ? new Date(providerStatus.data.fetchedAt).toLocaleTimeString() : null;
   const wsBudget = providerStatus.data?.budget;
+  const creditsExhausted = providerStatus.data?.credits?.creditsExhausted ?? ws.creditsExhausted;
+  const ownGeminiKey = providerStatus.data?.credits?.ownGeminiKey ?? ws.ownGeminiKey;
+
+  useEffect(() => {
+    if (!creditsExhausted) return;
+    applyExtPreset('google');
+    setPgProviderType('google');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creditsExhausted]);
   return (
     <div className="space-y-5">
       {!admin && <ReadOnlyNotice />}
-      {source === 'none' ? (
+      {creditsExhausted ? (
+        <Notice
+          tone={ownGeminiKey ? 'signal' : 'danger'}
+          title={
+            ownGeminiKey
+              ? 'Credits reached ₹0 — non-Gemini keys are locked (your Gemini key stays active)'
+              : 'Credits reached ₹0 — AI is stopped until you add credits or your own Gemini key'
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {ownGeminiKey
+                ? 'NVIDIA, OpenRouter, custom external keys, and shared server keys are locked. Add Razorpay Test credits to unlock all providers.'
+                : 'Add Razorpay Test credits in the top bar or save your own Google Gemini API key below so your team can run again.'}
+            </span>
+            {admin && (
+              <Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => setTopupOpen(true)} data-testid="ai-tab-topup-btn">
+                Add credits (Razorpay Test)
+              </Button>
+            )}
+          </div>
+        </Notice>
+      ) : source === 'none' ? (
         <Notice tone="signal" title="Your AI team cannot reply yet">
           Add an API key in External &amp; Custom API Keys below, or configure provider keys in Render.
         </Notice>
@@ -349,9 +397,18 @@ export function AiTab() {
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-medium">{provider.name}</span>
-                          <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] text-ok">
-                            {provider.id === primaryId ? 'Primary' : `Fallback ${fallbackRanks.get(provider.id) ?? ''}`}
-                          </span>
+                          {provider.locked ? (
+                            <span
+                              data-testid={`provider-locked-${provider.id}`}
+                              className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-2 py-0.5 text-[11px] font-medium text-danger"
+                            >
+                              <Lock size={11} /> Locked (₹0 credits)
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] text-ok">
+                              {provider.id === primaryId ? 'Primary' : `Fallback ${fallbackRanks.get(provider.id) ?? ''}`}
+                            </span>
+                          )}
                           {provider.isExternal && <span className="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] text-brand">External</span>}
                           <code className="text-[11px] text-muted">{provider.model}</code>
                         </div>
@@ -413,15 +470,89 @@ export function AiTab() {
       </Card>
       {admin && (
         <Card
+          title="Workspace Gemini BYOK (Always Unlocked)"
+          hint="Bring your own Google Gemini key (starts with AQ. or AIza). Even if workspace credits reach ₹0 and other AI providers lock, your workspace Gemini key keeps working."
+        >
+          <div className="space-y-3" data-testid="workspace-gemini-card">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm">
+                <KeyRound size={15} className="text-brand" />
+                <span className="font-medium">Workspace Gemini key:</span>
+                {ownGeminiKey ? (
+                  <Pill tone="ok" data-testid="workspace-gemini-status">
+                    Set (Active even at ₹0 credits)
+                  </Pill>
+                ) : (
+                  <Pill data-testid="workspace-gemini-status">Not set</Pill>
+                )}
+              </div>
+              {ownGeminiKey && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-danger hover:text-danger"
+                  loading={saveGeminiKey.isPending}
+                  onClick={() => saveGeminiKey.mutate(null)}
+                  data-testid="workspace-gemini-remove"
+                >
+                  Remove Gemini key
+                </Button>
+              )}
+            </div>
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!geminiKeyInput.trim()) return;
+                saveGeminiKey.mutate(geminiKeyInput.trim());
+              }}
+            >
+              <div className="min-w-[16rem] flex-1">
+                <Field label="Bring-your-own Gemini token" hint="Stored encrypted per workspace with AES-256-GCM.">
+                  <Input
+                    type="password"
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="AQ... or AIza..."
+                    data-testid="workspace-gemini-key-input"
+                  />
+                </Field>
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                loading={saveGeminiKey.isPending}
+                disabled={!geminiKeyInput.trim()}
+                data-testid="workspace-gemini-key-save"
+              >
+                {ownGeminiKey ? 'Replace Gemini key' : 'Save Gemini key'}
+              </Button>
+            </form>
+          </div>
+        </Card>
+      )}
+      {admin && (
+        <Card
           title="External & Custom API Keys"
-          hint="Add any OpenAI-compatible API key or override a built-in provider key for this workspace (NVIDIA NIM, OpenAI, Groq, Together, Mistral, DeepSeek, OpenRouter, or custom HTTPS endpoint). Stored encrypted with AES-256-GCM."
+          hint={
+            creditsExhausted
+              ? 'Free tier allows only Google Gemini keys. Add Razorpay credits to unlock NVIDIA NIM, OpenAI, Groq, OpenRouter, and custom OpenAI-compatible endpoints.'
+              : 'Add any OpenAI-compatible API key or override a built-in provider key for this workspace (NVIDIA NIM, OpenAI, Groq, Together, Mistral, DeepSeek, OpenRouter, or custom HTTPS endpoint). Stored encrypted with AES-256-GCM.'
+          }
         >
           <div className="space-y-4">
+            {creditsExhausted && (
+              <Notice tone="signal" title="Free tier: Gemini key only" data-testid="freetier-gemini-only-notice">
+                Other AI providers and custom OpenAI-compatible keys are disabled on the free tier. Add Razorpay Test credits to add or unlock them.
+              </Notice>
+            )}
             <form
               className="grid gap-3 rounded-md border border-line bg-panel2 p-3 sm:grid-cols-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()) return;
+                if (creditsExhausted && extProviderId.trim().toLowerCase() !== 'google') return;
                 saveExternalKey.mutate({
                   providerId: extProviderId.trim() || undefined,
                   name: extName.trim(),
@@ -432,10 +563,10 @@ export function AiTab() {
               }}
             >
               <Field label="Provider preset">
-                <Select value={extPreset} onChange={(e) => applyExtPreset(e.target.value)}>
+                <Select value={extPreset} onChange={(e) => applyExtPreset(e.target.value)} data-testid="ext-provider-preset">
                   {PROVIDER_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
+                    <option key={p.id} value={p.id} disabled={creditsExhausted && p.providerId !== 'google'}>
+                      {creditsExhausted && p.providerId !== 'google' ? `${p.label} (Paid credits required)` : p.label}
                     </option>
                   ))}
                 </Select>
@@ -477,7 +608,7 @@ export function AiTab() {
                   variant="primary"
                   icon={<Plus size={15} />}
                   loading={saveExternalKey.isPending}
-                  disabled={!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()}
+                  disabled={!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim() || (creditsExhausted && extProviderId.trim().toLowerCase() !== 'google')}
                 >
                   Save Encrypted Key
                 </Button>
@@ -495,6 +626,14 @@ export function AiTab() {
                         <span className="rounded bg-brand-tint px-1.5 py-0.5 text-[11px] text-brand">
                           {item.isCustom ? `custom:${item.providerId}` : `override:${item.providerId}`}
                         </span>
+                        {item.locked && (
+                          <span
+                            data-testid={`extkey-locked-${item.providerId}`}
+                            className="inline-flex items-center gap-1 rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger"
+                          >
+                            <Lock size={11} /> Locked (₹0 credits)
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-muted">
                         {item.baseUrl}
@@ -506,6 +645,7 @@ export function AiTab() {
                         size="sm"
                         variant="secondary"
                         icon={<FlaskConical size={13} />}
+                        disabled={Boolean(item.locked)}
                         onClick={() => loadIntoPlayground({ providerId: item.providerId, model: item.defaultModel ?? undefined, autoProbe: true })}
                       >
                         Test
@@ -513,6 +653,7 @@ export function AiTab() {
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={Boolean(item.locked)}
                         onClick={() => saveProvider.mutate({ provider: item.providerId, model: item.defaultModel || null })}
                       >
                         Use
@@ -579,9 +720,10 @@ export function AiTab() {
                     {providerRows
                       .filter((p) => p.configured)
                       .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                          {p.isExternal ? ' (External)' : ''}
+                        <option key={p.id} value={p.id} disabled={Boolean(p.locked)}>
+                          {p.locked
+                            ? `${p.name} (Locked · ₹0 credits)`
+                            : `${p.name}${p.isExternal ? ' (External)' : ''}`}
                         </option>
                       ))}
                   </Select>
@@ -602,7 +744,9 @@ export function AiTab() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="API format">
                   <Select value={pgProviderType} onChange={(e) => setPgProviderType(e.target.value as 'openai' | 'google')}>
-                    <option value="openai">OpenAI-compatible (/v1/chat/completions)</option>
+                    <option value="openai" disabled={creditsExhausted}>
+                      {creditsExhausted ? 'OpenAI-compatible (Paid credits required)' : 'OpenAI-compatible (/v1/chat/completions)'}
+                    </option>
                     <option value="google">Google Gemini (generativelanguage)</option>
                   </Select>
                 </Field>
@@ -838,6 +982,7 @@ export function AiTab() {
           ))}
         </div>
       </Card>
+      <RazorpayTopupModal open={topupOpen} onClose={() => setTopupOpen(false)} />
     </div>
   );
 }

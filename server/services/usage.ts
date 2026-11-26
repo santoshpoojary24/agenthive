@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { type Db, nowIso } from '../db/index.ts';
 import { newId } from '../lib/crypto.ts';
 import { AppError } from '../lib/errors.ts';
@@ -37,9 +38,21 @@ export function costOf(model: string, tokensIn: number, tokensOut: number): numb
 }
 
 export class BudgetError extends AppError {
-  constructor(message: string, public readonly scope: 'workspace' | 'agent' | 'paused') {
-    super(402, scope === 'paused' ? 'workspace_paused' : 'budget_exceeded', message);
+  constructor(message: string, public readonly scope: 'workspace' | 'agent' | 'paused' | 'credits') {
+    super(402, scope === 'paused' ? 'workspace_paused' : scope === 'credits' ? 'credits_exhausted' : 'budget_exceeded', message);
   }
+}
+
+export interface CreditEvent {
+  workspaceId: string;
+  kind: 'deduction' | 'topup' | 'adjustment';
+  balanceUsd: number;
+  deltaUsd: number;
+  description: string;
+  provider?: string | null;
+  model?: string | null;
+  purpose?: string | null;
+  at: string;
 }
 
 const monthStart = () => {
@@ -52,7 +65,47 @@ const dayStart = () => {
 };
 
 export class UsageService {
-  constructor(private readonly db: Db, private readonly notifications: NotificationService) {}
+  private readonly creditEvents = new EventEmitter();
+
+  constructor(private readonly db: Db, private readonly notifications: NotificationService) {
+    this.creditEvents.setMaxListeners(200);
+  }
+
+  onCreditChange(workspaceId: string, fn: (ev: CreditEvent) => void): () => void {
+    const channel = `credits:${workspaceId}`;
+    this.creditEvents.on(channel, fn);
+    return () => this.creditEvents.off(channel, fn);
+  }
+
+  emitCreditChange(ev: CreditEvent): void {
+    this.creditEvents.emit(`credits:${ev.workspaceId}`, ev);
+  }
+
+  hasWorkspaceGeminiKey(workspaceId: string): boolean {
+    const ws = this.db.get<{ gemini_key_enc: string | null }>('SELECT gemini_key_enc FROM workspaces WHERE id = ?', workspaceId);
+    if (ws?.gemini_key_enc) return true;
+    const ext = this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM workspace_ai_keys WHERE workspace_id = ? AND provider_id = 'google' AND enabled = 1`,
+      workspaceId,
+    );
+    return (ext?.n ?? 0) > 0;
+  }
+
+  creditState(workspaceId: string) {
+    const ws = this.db.get<{ credit_balance_usd: number; gemini_key_enc: string | null }>(
+      'SELECT credit_balance_usd, gemini_key_enc FROM workspaces WHERE id = ?',
+      workspaceId,
+    );
+    const balanceUsd = Math.max(0, Math.round((Number(ws?.credit_balance_usd ?? 0) || 0) * 1_000_000) / 1_000_000);
+    const creditsExhausted = balanceUsd <= 0;
+    const ownGeminiKey = Boolean(ws?.gemini_key_enc) || this.hasWorkspaceGeminiKey(workspaceId);
+    return {
+      balanceUsd,
+      creditsExhausted,
+      nonGeminiLocked: creditsExhausted,
+      ownGeminiKey,
+    };
+  }
 
   record(u: {
     workspaceId: string;
@@ -87,6 +140,62 @@ export class UsageService {
       provider,
       costKnown ? 1 : 0,
     );
+
+    const rawChargeUsd = reportedCost ?? (u.tokensIn + u.tokensOut > 0 ? costOf(u.model, u.tokensIn, u.tokensOut) : 0);
+    if (rawChargeUsd > 0) {
+      let emitted: CreditEvent | null = null;
+      let exhaustedNow = false;
+      this.db.tx(() => {
+        const ws = this.db.get<{ credit_balance_usd: number }>('SELECT credit_balance_usd FROM workspaces WHERE id = ?', u.workspaceId);
+        const current = Math.max(0, Number(ws?.credit_balance_usd ?? 0) || 0);
+        if (current <= 0) return;
+        const charge = Math.min(current, Math.max(0.000001, Math.round(rawChargeUsd * 1_000_000) / 1_000_000));
+        const nextBalance = Math.max(0, Math.round((current - charge) * 1_000_000) / 1_000_000);
+        const ts = nowIso();
+        const desc = `${u.purpose.replace(/[._]+/g, ' ')} (${provider}/${u.model})`.slice(0, 180);
+        this.db.run('UPDATE workspaces SET credit_balance_usd = ?, updated_at = ? WHERE id = ?', nextBalance, ts, u.workspaceId);
+        this.db.run(
+          `INSERT INTO credit_transactions (id, workspace_id, order_id, kind, amount_usd, balance_after_usd, description, provider, model, purpose, actor_user_id, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          newId('ctx'),
+          u.workspaceId,
+          null,
+          'deduction',
+          -charge,
+          nextBalance,
+          desc,
+          provider,
+          u.model,
+          u.purpose,
+          null,
+          ts,
+        );
+        exhaustedNow = nextBalance <= 0;
+        emitted = {
+          workspaceId: u.workspaceId,
+          kind: 'deduction',
+          balanceUsd: nextBalance,
+          deltaUsd: -charge,
+          description: desc,
+          provider,
+          model: u.model,
+          purpose: u.purpose,
+          at: ts,
+        };
+      });
+      if (exhaustedNow) {
+        this.notifications.create({
+          workspaceId: u.workspaceId,
+          kind: 'budget',
+          title: 'AI credits ran out',
+          body: 'Your credits dropped to 0. All other AI keys are locked — only your workspace Gemini key works until you add Razorpay credits.',
+          link: '/settings/budget',
+          dedupe: true,
+        });
+      }
+      if (emitted) this.emitCreditChange(emitted);
+    }
+
     this.warnIfNeeded(u.workspaceId);
     return cost;
   }
@@ -99,9 +208,12 @@ export class UsageService {
     return this.db.get<{ s: number | null }>('SELECT SUM(cost_usd) AS s FROM usage_ledger WHERE agent_id = ? AND created_at >= ?', agentId, monthStart())?.s ?? 0;
   }
 
-  /** Throws when AI work must not start: workspace paused (kill switch) or a budget hit 100%. */
-  assertCanSpend(workspaceId: string, agentId?: string | null): void {
-    const ws = this.db.get<{ paused: number; monthly_budget_usd: number }>('SELECT paused, monthly_budget_usd FROM workspaces WHERE id = ?', workspaceId);
+  /** Throws when AI work must not start: workspace paused (kill switch), monthly budget hit 100%, or credits exhausted. */
+  assertCanSpend(workspaceId: string, agentId?: string | null, opts?: { provider?: string | null }): void {
+    const ws = this.db.get<{ paused: number; monthly_budget_usd: number; credit_balance_usd: number }>(
+      'SELECT paused, monthly_budget_usd, credit_balance_usd FROM workspaces WHERE id = ?',
+      workspaceId,
+    );
     if (!ws) throw new AppError(404, 'not_found', 'Workspace not found.');
     if (ws.paused) throw new BudgetError('This workspace is paused. Resume it in Settings to let your team work again.', 'paused');
     const spent = this.monthSpend(workspaceId);
@@ -115,6 +227,23 @@ export class UsageService {
       const a = this.db.get<{ monthly_budget_usd: number | null; name: string }>('SELECT monthly_budget_usd, name FROM agents WHERE id = ?', agentId);
       if (a?.monthly_budget_usd && this.agentMonthSpend(agentId) >= a.monthly_budget_usd) {
         throw new BudgetError(`${a.name} has reached their monthly budget. Raise it on their profile to continue.`, 'agent');
+      }
+    }
+    const balance = Math.max(0, Number(ws.credit_balance_usd ?? 0) || 0);
+    if (balance <= 0) {
+      const hasOwnGemini = this.hasWorkspaceGeminiKey(workspaceId);
+      const requested = opts?.provider?.trim() || null;
+      if (!hasOwnGemini) {
+        throw new BudgetError(
+          'Your credits reached 0. Top up via Razorpay in the top bar or add your own Gemini API key in Settings → AI to keep working.',
+          'credits',
+        );
+      }
+      if (requested && requested !== 'google') {
+        throw new BudgetError(
+          `Your credits reached 0, so "${requested}" and all other non-Gemini keys are locked. Top up via Razorpay to unlock, or use your workspace Gemini key.`,
+          'credits',
+        );
       }
     }
   }
@@ -167,7 +296,18 @@ export class UsageService {
       monthStart(),
     )?.n ?? 0;
     const byAgent = byAgentRows.map((r) => ({ agentId: r.agent_id, name: r.name, costUsd: r.cost, tokensIn: r.tin, tokensOut: r.tout }));
-    return { month: monthStart().slice(0, 7), budgetUsd: ws?.monthly_budget_usd ?? 0, spentUsd: spent, unpricedCalls: unpriced, byAgent, byDay: byDay.map((d) => ({ day: d.day, costUsd: d.cost })) };
+    const credits = this.creditState(workspaceId);
+    return {
+      month: monthStart().slice(0, 7),
+      budgetUsd: ws?.monthly_budget_usd ?? 0,
+      spentUsd: spent,
+      unpricedCalls: unpriced,
+      byAgent,
+      byDay: byDay.map((d) => ({ day: d.day, costUsd: d.cost })),
+      creditBalanceUsd: credits.balanceUsd,
+      creditsExhausted: credits.creditsExhausted,
+      nonGeminiLocked: credits.nonGeminiLocked,
+    };
   }
 
   byProvider(workspaceId: string) {

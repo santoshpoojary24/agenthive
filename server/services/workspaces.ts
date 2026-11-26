@@ -7,9 +7,9 @@ import type { Actor, AuditService } from './audit.ts';
 import type { ConnectionService } from './connections.ts';
 import type { LlmGateway } from './llm/index.ts';
 import type { NotificationService } from './notifications.ts';
-import type { UsageService } from './usage.ts';
 import type { MediaService } from './media.ts';
 import type { AiProviderId } from '../config.ts';
+import { BudgetError, type UsageService } from './usage.ts';
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 const RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
@@ -23,6 +23,7 @@ export interface WorkspaceRow {
   timezone: string;
   ai_tier: 'smart' | 'balanced' | 'economy';
   monthly_budget_usd: number;
+  credit_balance_usd: number;
   paused: number;
   gemini_key_enc: string | null;
   settings_json: string;
@@ -64,6 +65,7 @@ export class WorkspaceService {
     private readonly notifications: NotificationService,
     private readonly connections: ConnectionService,
     private readonly media?: MediaService,
+    private readonly initialCreditsUsd: number = 0,
   ) {}
 
   /* ----------------------------------- access ----------------------------------- */
@@ -82,6 +84,8 @@ export class WorkspaceService {
   private view(w: WorkspaceRow, role?: Role) {
     const settings = parseJson<{ brand?: { name?: string; color?: string }; aiProvider?: AiProviderId | null; aiModel?: string | null }>(w.settings_json, {});
     const brand = (settings.brand ?? {}) as { name?: string; color?: string };
+    const creditBalanceUsd = Math.max(0, Math.round((Number(w.credit_balance_usd ?? 0) || 0) * 1_000_000) / 1_000_000);
+    const creditsExhausted = creditBalanceUsd <= 0;
     return {
       id: w.id,
       name: w.name,
@@ -93,6 +97,9 @@ export class WorkspaceService {
       aiProvider: settings.aiProvider ?? null,
       aiModel: settings.aiModel ?? null,
       monthlyBudgetUsd: w.monthly_budget_usd,
+      creditBalanceUsd,
+      creditsExhausted,
+      nonGeminiLocked: creditsExhausted,
       paused: Boolean(w.paused),
       ownGeminiKey: Boolean(w.gemini_key_enc || this.llm.externalGoogleKey(w.id)),
       aiKeySource: this.llm.keySource(w.id),
@@ -127,10 +134,11 @@ export class WorkspaceService {
     const tz = input.timezone && isValidTimezone(input.timezone) ? input.timezone : 'UTC';
     const id = newId('ws');
     const now = nowIso();
+    const startingCredits = Math.max(0, Math.round((this.initialCreditsUsd || 0) * 1_000_000) / 1_000_000);
     this.db.tx(() => {
       this.db.run(
-        `INSERT INTO workspaces (id, name, business_type, description, website, timezone, ai_tier, monthly_budget_usd, created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO workspaces (id, name, business_type, description, website, timezone, ai_tier, monthly_budget_usd, credit_balance_usd, created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
         id,
         name,
         input.businessType?.slice(0, 80) ?? null,
@@ -139,10 +147,29 @@ export class WorkspaceService {
         tz,
         input.aiTier ?? 'balanced',
         input.monthlyBudgetUsd !== undefined ? this.cleanBudget(input.monthlyBudgetUsd) : 10,
+        startingCredits,
         userId,
         now,
         now,
       );
+      if (startingCredits > 0) {
+        this.db.run(
+          `INSERT INTO credit_transactions (id, workspace_id, order_id, kind, amount_usd, balance_after_usd, description, provider, model, purpose, actor_user_id, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          newId('ctx'),
+          id,
+          null,
+          'adjustment',
+          startingCredits,
+          startingCredits,
+          'Starter AI workspace credits',
+          'system',
+          null,
+          'initial_credits',
+          userId,
+          now,
+        );
+      }
       this.db.run('INSERT INTO members (workspace_id, user_id, role, created_at) VALUES (?,?,?,?)', id, userId, 'owner', now);
       this.agents.createManager(id, userId);
     });
@@ -231,6 +258,12 @@ export class WorkspaceService {
   }
 
   setAiProvider(workspaceId: string, provider: string | null, actor: Actor, model?: string | null) {
+    if (provider && provider !== 'google' && this.usage.creditState(workspaceId).creditsExhausted) {
+      throw new BudgetError(
+        `Your AI credits reached 0, so "${provider}" and all non-Gemini keys are locked. Add Razorpay credits to unlock them, or use your workspace Gemini key.`,
+        'credits',
+      );
+    }
     if (provider && !this.llm.isProviderAvailable(workspaceId, provider)) {
       throw badRequest('That AI provider is not configured on the server.');
     }

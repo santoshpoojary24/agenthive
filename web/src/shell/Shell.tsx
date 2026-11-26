@@ -16,6 +16,7 @@ import { CommandPalette } from './CommandPalette';
 import { AssistantLauncher } from './AssistantLauncher';
 import { WorkspaceOnboarding } from './WorkspaceOnboarding';
 import { CurrencySwitcher } from '../ui/CurrencySwitcher';
+import { CreditsWallet } from './CreditsWallet';
 import { useCurrency } from '../lib/currency';
 import { COMPANY_ITEMS, isCompanyPath, useSidebarPrefs } from '../lib/nav';
 import { isLive, statusLabel, type EngSession } from '../lib/engineer';
@@ -470,6 +471,7 @@ export function Shell() {
                 Pause all
               </Button>
             )}
+            <CreditsWallet />
             <CurrencySwitcher />
             <Notifications />
           </div>

@@ -14,6 +14,9 @@ export function checkPlatformValue(key: PlatformKey, value: string): void {
   if (key === 'meta.app_id' && !/^\d{8,20}$/.test(value)) throw badRequest('The Instagram app ID is a number with 15 or 16 digits (for example 1234567890123456). Find it in Meta for Developers → your app → Instagram → API setup with Instagram login.');
   if (key === 'meta.app_secret' && !/^[0-9a-f]{24,64}$/i.test(value)) throw badRequest('The Instagram app secret is a code of 32 letters and numbers. Use the “Show” button next to “Instagram app secret” in Meta for Developers.');
   if (key === 'google.client_id' && !/\.apps\.googleusercontent\.com$/.test(value)) throw badRequest('A Google client ID ends with “.apps.googleusercontent.com”. Copy it from Google Cloud Console → APIs & Services → Credentials.');
+  if (key === 'razorpay.key_id' && !/^rzp_test_[A-Za-z0-9]{6,}$/.test(value)) {
+    throw badRequest('Enter a Razorpay Test Mode Key ID starting with “rzp_test_”. Live keys (rzp_live_) are blocked so only test payments run.');
+  }
 }
 
 /** Server-wide settings. Only the first user (platform admin) can see these. */

@@ -61,6 +61,8 @@ export class FakeWorld {
   bskyPosts: any[] = [];
   bskyAccessTokenLife: 'fresh' | 'expired-once' = 'fresh';
   discordPosts: any[] = [];
+  razorpayOrders = new Map<string, { id: string; amount: number; currency: string; receipt: string; status: string; notes?: any }>();
+  razorpayLinks = new Map<string, { id: string; short_url: string; status: string; amount: number; currency: string; notes?: any }>();
   /** Twilio: the voice webhook currently set on the number, and the calls we asked it to place. */
   twilioVoiceUrl: string | null = null;
   twilioCalls: Record<string, string>[] = [];
@@ -134,6 +136,8 @@ export class FakeWorld {
     this.youtubeFail = null;
     this.bskyPosts = [];
     this.discordPosts = [];
+    this.razorpayOrders.clear();
+    this.razorpayLinks.clear();
   }
   /** A customer writes (or the account answers) in an Instagram conversation. Returns the message id. */
   igMessage(convId: string, from: { id: string; username?: string }, text: string | undefined, at: Date = new Date()): string {
@@ -419,6 +423,33 @@ export class FakeWorld {
       case 'slack': {
         if (r.path === '/auth.test') return out.json(200, { ok: true, team: 'Acme', team_id: 'T1', user_id: 'U1', user: 'bot' });
         if (r.path === '/chat.postMessage') return out.json(200, { ok: true, channel: r.body?.channel, ts: '1700000000.0001' });
+        return;
+      }
+      case 'razorpay': {
+        const auth = Buffer.from(String(r.headers.authorization ?? '').replace(/^Basic\s+/i, ''), 'base64').toString();
+        if (!/^rzp_test_[^:]+:.+$/.test(auth)) return out.json(401, { error: { code: 'BAD_REQUEST_ERROR', description: 'Invalid Razorpay test credentials' } });
+        if (r.path === '/v1/orders' && r.method === 'POST') {
+          const id = `order_fake_${++this.mid}`;
+          const order = { id, entity: 'order', amount: r.body?.amount, currency: r.body?.currency ?? 'INR', receipt: r.body?.receipt, status: 'created', notes: r.body?.notes };
+          this.razorpayOrders.set(id, order);
+          return out.json(200, order);
+        }
+        if (r.path === '/v1/payment_links' && r.method === 'POST') {
+          const id = `plink_fake_${++this.mid}`;
+          const link = { id, short_url: `${this.base('razorpay')}/plink/${id}`, status: 'created', amount: r.body?.amount, currency: r.body?.currency ?? 'INR', notes: r.body?.notes };
+          this.razorpayLinks.set(id, link);
+          return out.json(200, link);
+        }
+        const linkMatch = /^\/v1\/payment_links\/([^/]+)$/.exec(r.path);
+        if (linkMatch && r.method === 'GET') {
+          const link = this.razorpayLinks.get(linkMatch[1]!);
+          return link ? out.json(200, link) : out.json(404, { error: { description: 'Not found' } });
+        }
+        const ordPaysMatch = /^\/v1\/orders\/([^/]+)\/payments$/.exec(r.path);
+        if (ordPaysMatch && r.method === 'GET') {
+          const ord = this.razorpayOrders.get(ordPaysMatch[1]!);
+          return out.json(200, { entity: 'collection', items: ord?.status === 'paid' ? [{ id: `pay_fake_${++this.mid}`, status: 'captured' }] : [] });
+        }
         return;
       }
     }

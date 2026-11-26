@@ -110,6 +110,14 @@ export function webhookRoutes(svc: Services): Router {
       res.status(out.status).json({ ok: out.ok });
     }),
   );
+
+  r.post(
+    '/razorpay',
+    h(async (req, res) => {
+      const out = svc.billing.handleWebhook(rawOf(req), String(req.headers['x-razorpay-signature'] ?? '') || undefined);
+      res.status(out.status).json({ ok: out.ok, processed: out.processed });
+    }),
+  );
   return r;
 }
 

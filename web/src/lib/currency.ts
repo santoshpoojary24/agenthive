@@ -85,6 +85,28 @@ export function formatMoney(usd: number | null | undefined, code = state.code, r
   return fmt(n, n < 100 ? 2 : 0);
 }
 
+/** Formats wallet credit balances with sub-cent clarity while spending happens in real time. */
+export function formatWalletMoney(usd: number | null | undefined, code = state.code, rate = rateFor(code)): string {
+  const c = info(code);
+  const abs = Math.max(0, Number(usd ?? 0) || 0) * rate;
+  const fmt = (v: number, digits: number) =>
+    v.toLocaleString(c.locale, { style: 'currency', currency: c.code, minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (abs === 0) return fmt(0, 2);
+  if (abs < 0.01) return fmt(abs, 4);
+  if (abs < 10) return fmt(abs, 3);
+  return fmt(abs, 2);
+}
+
+/** Formats a real-time credit delta (e.g. -₹0.0125 or +₹500.00). */
+export function formatCreditDelta(deltaUsd: number, code = state.code, rate = rateFor(code)): string {
+  const c = info(code);
+  const sign = deltaUsd < 0 ? '-' : deltaUsd > 0 ? '+' : '';
+  const abs = Math.abs(deltaUsd) * rate;
+  const digits = abs === 0 ? 2 : abs < 0.01 ? 4 : abs < 1 ? 3 : 2;
+  const formatted = abs.toLocaleString(c.locale, { style: 'currency', currency: c.code, minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${sign}${formatted}`;
+}
+
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
