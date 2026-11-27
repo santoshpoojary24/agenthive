@@ -35,7 +35,7 @@ describe('browser protections', () => {
       assert.doesNotMatch(csp, /script-src[^;]*unsafe-(?:inline|eval)/, url);
       assert.equal(hd.get('x-content-type-options'), 'nosniff', url);
       assert.equal(hd.get('referrer-policy'), 'no-referrer', url);
-      assert.equal(hd.get('cross-origin-opener-policy'), 'same-origin', url);
+      assert.equal(hd.get('cross-origin-opener-policy'), 'same-origin-allow-popups', url);
       assert.equal(hd.get('cross-origin-resource-policy'), 'same-origin', url);
       assert.match(hd.get('permissions-policy') ?? '', /camera=\(\)/, url);
       assert.match(hd.get('permissions-policy') ?? '', /geolocation=\(\)/, url);

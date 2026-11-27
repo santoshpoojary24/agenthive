@@ -58,7 +58,8 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
         },
       },
       crossOriginEmbedderPolicy: false,
-      crossOriginOpenerPolicy: { policy: 'same-origin' },
+      // Allow popups opened by Razorpay Netbanking/3DS checkout to retain opener communication while keeping inbound isolation.
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       crossOriginResourcePolicy: { policy: 'same-origin' },
       hsts: config.cookieSecure ? { maxAge: 63072000, includeSubDomains: true } : false,
       referrerPolicy: { policy: 'no-referrer' },
