@@ -2,6 +2,8 @@
 
 AgentHive uses Brevo transactional email and SMS for account sign-up, phone verification, and password changes. Email and phone codes are separate, single-use six-digit codes that expire after 10 minutes.
 
+To prevent repeated requests, each email address can receive one code every 30 seconds and at most five codes per hour. The per-source-IP limit is configurable with `OTP_SEND_RATE_PER_15_MIN`.
+
 ## Set up Brevo
 
 1. Create a Brevo account and enable transactional email.

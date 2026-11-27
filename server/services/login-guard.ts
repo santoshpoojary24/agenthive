@@ -4,11 +4,15 @@ import { sha256Hex } from '../lib/crypto.ts';
 /** [failures so far, seconds locked]. The last row that applies wins. */
 export type Schedule = readonly (readonly [number, number])[];
 
-/** A person guessing a password or a code: five misses lock that account for 5 minutes, then 15, then 30. */
+/** A person guessing a password or a code: five misses trigger progressively longer account pauses. */
 export const PER_ACCOUNT: Schedule = [
-  [5, 300],
-  [8, 900],
-  [12, 1800],
+  [5, 60],
+  [6, 120],
+  [7, 300],
+  [8, 600],
+  [9, 1200],
+  [10, 1800],
+  [11, 3600],
 ];
 /** One network address (an office can share one, so this is far looser than per account). */
 export const PER_ADDRESS: Schedule = [

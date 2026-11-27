@@ -1226,4 +1226,11 @@ CREATE TABLE auth_otp_send_limits (
 );
 `,
   },
+  {
+    id: 26,
+    name: 'auth_otp_resend_cooldown',
+    sql: `
+ALTER TABLE auth_otp_send_limits ADD COLUMN last_sent_at TEXT;
+`,
+  },
 ];

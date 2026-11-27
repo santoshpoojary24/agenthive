@@ -239,7 +239,7 @@ describe('sign-in lockout', () => {
     for (let i = 0; i < 4; i++) assert.equal((await login('lock-a@example.com', 'wrong-wrong-wrong')(c)).status, 401);
     const fifth = await login('lock-a@example.com', 'wrong-wrong-wrong')(c);
     assert.equal(fifth.status, 429);
-    assert.match(fifth.body.error.message, /Try again in about 5 minutes/);
+    assert.match(fifth.body.error.message, /Try again in about a minute/);
     const right = await login('lock-a@example.com')(c);
     assert.equal(right.status, 429, 'the correct password is refused while paused, so guessing cannot continue');
     assert.equal(c.jar.size, 0);
@@ -277,7 +277,7 @@ describe('sign-in lockout', () => {
     const now = Date.now();
     const locks: number[] = [];
     for (let i = 0; i < 13; i++) locks.push(g.fail(key, PER_ACCOUNT, now + i));
-    assert.deepEqual(locks, [0, 0, 0, 0, 300, 300, 300, 900, 900, 900, 900, 1800, 1800]);
+    assert.deepEqual(locks, [0, 0, 0, 0, 60, 120, 300, 600, 1200, 1800, 3600, 3600, 3600]);
     assert.ok(g.lockedFor([key], now + 20) > 1700);
     // a new guard on the same database (a restart) still knows
     assert.ok(new LoginGuard(h.svc.db).lockedFor([key], now + 20) > 1700);
@@ -471,10 +471,8 @@ describe('passwords', () => {
   it('changing it applies the same rules, and only a new password that is different in kind is accepted', async () => {
     const { client, user } = await h.signup('pw-change@example.com');
     const change = async (newPassword: string) => {
-      const sent = await client.post('/api/auth/password/send-otp', { currentPassword: PASSWORD });
-      assert.equal(sent.status, 200);
-      const codes = h.brevoCodes('pw-change@example.com', user.phone);
-      return client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword, challengeId: sent.body.challengeId, ...codes });
+      const otp = await h.passwordOtp(client, user.email, user.phone, PASSWORD);
+      return client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword, ...otp });
     };
     assert.equal((await change('password123')).status, 400);
     assert.equal((await change('short')).status, 400);

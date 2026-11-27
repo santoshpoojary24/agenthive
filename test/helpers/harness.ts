@@ -7,6 +7,7 @@ import path from 'node:path';
 import { loadConfig, type Config } from '../../server/config.ts';
 import { createServices, type Services } from '../../server/container.ts';
 import { createApp } from '../../server/http/app.ts';
+import { sha256Hex } from '../../server/lib/crypto.ts';
 import { createLogger } from '../../server/lib/logger.ts';
 import type { Fetcher } from '../../server/lib/http.ts';
 import { FakeWorld } from '../fakes/world.ts';
@@ -137,19 +138,26 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
     return { emailCode };
   };
   const signupOtp = async (c: Client, email: string, phone?: string, invite?: string) => {
+    releaseOtpCooldown(email);
     const sent = await c.post('/api/auth/signup/send-otp', { email, ...(phone ? { phone } : {}), invite });
     if (sent.status !== 200) throw new Error(`signup OTP send failed: ${JSON.stringify(sent.body)}`);
     return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
   };
   const phoneSetupOtp = async (c: Client, email: string, phone?: string, currentPassword?: string) => {
+    releaseOtpCooldown(email);
     const sent = await c.post('/api/auth/phone/send-otp', { ...(phone ? { phone } : {}), currentPassword });
     if (sent.status !== 200) throw new Error(`phone verification OTP send failed: ${JSON.stringify(sent.body)}`);
     return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
   };
   const passwordOtp = async (c: Client, email: string, phone?: string, currentPassword?: string) => {
+    releaseOtpCooldown(email);
     const sent = await c.post('/api/auth/password/send-otp', { currentPassword });
     if (sent.status !== 200) throw new Error(`password OTP send failed: ${JSON.stringify(sent.body)}`);
     return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
+  };
+  const releaseOtpCooldown = (email: string) => {
+    const key = sha256Hex(`${config.appSecret}:otp-destination:email:${email.trim().toLowerCase()}`);
+    svc.db.run('UPDATE auth_otp_send_limits SET last_sent_at = ? WHERE destination_hash = ?', new Date(Date.now() - 31_000).toISOString(), key);
   };
   const signup = async (email?: string, name = 'Test User') => {
     const userNo = ++seq;

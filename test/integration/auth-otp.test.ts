@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { sha256Hex } from '../../server/lib/crypto.ts';
 import { createHarness, type Harness } from '../helpers/harness.ts';
 
 let h: Harness;
@@ -81,11 +82,34 @@ describe('email verification', () => {
   it('limits OTP sends per email/phone even after earlier challenges are superseded', async () => {
     const client = h.client();
     for (let i = 0; i < 5; i++) {
+      if (i > 0) {
+        h.svc.db.run(
+          'UPDATE auth_otp_send_limits SET last_sent_at = ? WHERE destination_hash = ?',
+          new Date(Date.now() - 31_000).toISOString(),
+          sha256Hex(`${h.config.appSecret}:otp-destination:email:throttle-otp@example.com`),
+        );
+      }
       const sent = await client.post('/api/auth/signup/send-otp', { email: 'throttle-otp@example.com', phone: '+15555557774' });
       assert.equal(sent.status, 200);
     }
     const blocked = await client.post('/api/auth/signup/send-otp', { email: 'throttle-otp@example.com', phone: '+15555557774' });
     assert.equal(blocked.status, 429);
+  });
+
+  it('requires 30 seconds between OTP sends to the same email', async () => {
+    const client = h.client();
+    const email = 'otp-cooldown@example.com';
+    assert.equal((await client.post('/api/auth/signup/send-otp', { email })).status, 200);
+    const blocked = await client.post('/api/auth/signup/send-otp', { email });
+    assert.equal(blocked.status, 429);
+    assert.match(blocked.body.error.message, /wait \d+ seconds?/i);
+
+    h.svc.db.run(
+      'UPDATE auth_otp_send_limits SET last_sent_at = ? WHERE destination_hash = ?',
+      new Date(Date.now() - 31_000).toISOString(),
+      sha256Hex(`${h.config.appSecret}:otp-destination:email:${email}`),
+    );
+    assert.equal((await client.post('/api/auth/signup/send-otp', { email })).status, 200);
   });
 
   it('fails explicitly when Brevo is missing or cannot deliver, without leaving usable challenges', async () => {

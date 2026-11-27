@@ -37,6 +37,7 @@ export interface AuthOtpReceipt {
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 5;
 const MAX_SENDS_PER_DESTINATION_PER_HOUR = 5;
+const SEND_COOLDOWN_MS = 30_000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export function normalizeE164(input: string): string | null {
@@ -113,11 +114,27 @@ export class AuthOtpService {
       this.db.run('DELETE FROM auth_otp_send_limits WHERE window_started_at < ?', new Date(Date.now() - 24 * 60 * 60_000).toISOString());
       const key = sha256Hex(`${this.config.appSecret}:otp-destination:email:${email}`);
       this.db.run(
-        `INSERT INTO auth_otp_send_limits (destination_hash, window_started_at, sends) VALUES (?,?,1)
+        `INSERT INTO auth_otp_send_limits (destination_hash, window_started_at, sends, last_sent_at) VALUES (?,?,0,NULL)
+         ON CONFLICT(destination_hash) DO UPDATE SET destination_hash = excluded.destination_hash`,
+        key,
+        now,
+      );
+      const sendLimit = this.db.get<{ last_sent_at: string | null; window_started_at: string; sends: number }>(
+        'SELECT last_sent_at, window_started_at, sends FROM auth_otp_send_limits WHERE destination_hash = ?',
+        key,
+      )!;
+      if (sendLimit.last_sent_at) {
+        const wait = Math.ceil((new Date(sendLimit.last_sent_at).getTime() + SEND_COOLDOWN_MS - Date.now()) / 1000);
+        if (wait > 0) throw tooMany(`Wait ${wait} second${wait === 1 ? '' : 's'} before requesting another verification code.`);
+      }
+      this.db.run(
+        `INSERT INTO auth_otp_send_limits (destination_hash, window_started_at, sends, last_sent_at) VALUES (?,?,1,?)
          ON CONFLICT(destination_hash) DO UPDATE SET
            sends = CASE WHEN auth_otp_send_limits.window_started_at <= ? THEN 1 ELSE auth_otp_send_limits.sends + 1 END,
-           window_started_at = CASE WHEN auth_otp_send_limits.window_started_at <= ? THEN excluded.window_started_at ELSE auth_otp_send_limits.window_started_at END`,
+           window_started_at = CASE WHEN auth_otp_send_limits.window_started_at <= ? THEN excluded.window_started_at ELSE auth_otp_send_limits.window_started_at END,
+           last_sent_at = excluded.last_sent_at`,
         key,
+        now,
         now,
         cutoff,
         cutoff,
