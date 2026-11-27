@@ -12,6 +12,7 @@ export function checkPlatformValue(key: PlatformKey, value: string): void {
   if (/\s/.test(value)) throw badRequest('That value contains a space or line break. Copy it again without extra characters.');
   if (value.includes('@') && !key.endsWith('verify_token')) throw badRequest('That looks like an email address. This box needs the ID or secret from the provider’s developer page, not an email or password.');
   if (key === 'meta.app_id' && !/^\d{8,20}$/.test(value)) throw badRequest('The Instagram app ID is a number with 15 or 16 digits (for example 1234567890123456). Find it in Meta for Developers → your app → Instagram → API setup with Instagram login.');
+  if (key === 'meta.config_id' && !/^\d{8,25}$/.test(value)) throw badRequest('The Meta login configuration ID must contain 8–25 digits.');
   if (key === 'meta.app_secret' && !/^[0-9a-f]{24,64}$/i.test(value)) throw badRequest('The Instagram app secret is a code of 32 letters and numbers. Use the “Show” button next to “Instagram app secret” in Meta for Developers.');
   if (key === 'google.client_id' && !/\.apps\.googleusercontent\.com$/.test(value)) throw badRequest('A Google client ID ends with “.apps.googleusercontent.com”. Copy it from Google Cloud Console → APIs & Services → Credentials.');
 }

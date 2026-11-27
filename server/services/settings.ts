@@ -9,6 +9,7 @@ export const PLATFORM_KEYS = [
   'meta.app_id',
   'meta.app_secret',
   'meta.verify_token',
+  'meta.config_id',
   'slack.client_id',
   'slack.client_secret',
   'github.client_id',
@@ -67,7 +68,7 @@ export class PlatformSettings {
     const out: Record<string, { configured: boolean; source: 'env' | 'admin' | 'unset'; preview?: string }> = {};
     for (const k of PLATFORM_KEYS) {
       const v = this.get(k);
-      const isId = k.endsWith('client_id') || k.endsWith('app_id');
+      const isId = k.endsWith('client_id') || k.endsWith('app_id') || k.endsWith('config_id');
       out[k] = { configured: Boolean(v), source: this.source(k), preview: v && isId ? v : v ? `••••${v.slice(-4)}` : undefined };
     }
     return out;

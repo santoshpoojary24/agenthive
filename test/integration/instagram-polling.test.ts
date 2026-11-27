@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { createHarness, metaSignature, type Harness, type Client } from '../helpers/harness.ts';
-import { IG_ACCOUNT_ID, IG_FB_ACCOUNT_ID, IG_FB_OTHER_PAGE_ID, IG_FB_PAGE_ID, IG_FB_PAGE_TOKEN, IG_FB_USER_TOKEN, IG_TOKEN } from '../fakes/world.ts';
+import { IG_ACCOUNT_ID, IG_FB_ACCOUNT_ID, IG_FB_OTHER_PAGE_ID, IG_FB_PAGE_ID, IG_FB_PAGE_TOKEN, IG_FB_USER_TOKEN, IG_TOKEN, IG_UNIFIED_ACCOUNT_ID, IG_UNIFIED_TOKEN } from '../fakes/world.ts';
 import { messagesToEvents } from '../../server/connectors/instagram.ts';
 
 let h: Harness;
@@ -233,7 +233,56 @@ describe('Server settings: catches the usual paste mistakes', () => {
     const letters = await client.put('/api/admin/platform', { values: { 'meta.app_id': 'abc123' } });
     assert.equal(letters.status, 400);
     assert.match(letters.body.error.message, /number/i);
-    const ok = await client.put('/api/admin/platform', { values: { 'meta.app_id': '1234567890123456', 'meta.app_secret': 'a1b2c3d4e5f60718293a4b5c6d7e8f90' } });
+    const ok = await client.put('/api/admin/platform', { values: { 'meta.app_id': '1234567890123456', 'meta.app_secret': 'a1b2c3d4e5f60718293a4b5c6d7e8f90', 'meta.config_id': '2343773299718655' } });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
+  it('supports Meta Instagram API Unified Login OAuth (config_id) and BISU assigned_instagram_accounts tokens', async () => {
+    const h2 = await createHarness();
+    try {
+      const { client, wid, w } = await h2.workspace();
+      const saved = await client.put('/api/admin/platform', {
+        values: {
+          'meta.app_id': '1150725930657514',
+          'meta.app_secret': 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+          'meta.config_id': '2343773299718655',
+        },
+      });
+      assert.equal(saved.status, 200);
+
+      const start = await client.post(w('/apps/instagram/oauth'), { returnTo: `/w/${wid}/apps` });
+      assert.equal(start.status, 200, JSON.stringify(start.body));
+      const authUrl = new URL(start.body.url);
+      assert.equal(authUrl.pathname, '/fbauth/dialog/oauth');
+      assert.equal(authUrl.searchParams.get('client_id'), '1150725930657514');
+      assert.equal(authUrl.searchParams.get('config_id'), '2343773299718655');
+      assert.equal(authUrl.searchParams.get('override_default_response_type'), 'true');
+      assert.equal(authUrl.searchParams.get('prompt'), 'login');
+      assert.equal(authUrl.searchParams.get('redirect_uri'), `${h2.baseUrl}/api/oauth/callback/meta`);
+
+      const state = authUrl.searchParams.get('state')!;
+      const cb = await client.raw('GET', `/api/oauth/callback/meta?code=unified_good&state=${encodeURIComponent(state)}`);
+      assert.equal(cb.status, 302);
+      assert.match(cb.headers.get('location')!, /connected=instagram/);
+
+      const apps = await client.get(w('/apps'));
+      const conn = apps.body.connections.find((x: any) => x.provider === 'instagram');
+      assert.ok(conn);
+      assert.equal(conn.accountId, IG_UNIFIED_ACCOUNT_ID);
+      assert.equal(conn.accountName, '@acme_unified_ig');
+
+      const check = await client.post(w(`/apps/${conn.id}/check`));
+      assert.equal(check.status, 200);
+      assert.equal(check.body.ok, true, JSON.stringify(check.body));
+
+      h2.world.igMessage('conv_unified_login', { id: 'IGSID_UNI', username: 'unified_customer' }, 'Hello via Unified Login', new Date(Date.now() + 1000));
+      assert.equal(await h2.svc.scheduler.pollOne(conn.id), 1);
+      assert.ok(h2.world.to('fb', `/${IG_UNIFIED_ACCOUNT_ID}/conversations`).length > 0);
+
+      await h2.svc.connections.runAction(conn.id, 'send_dm', { recipient_id: 'IGSID_UNI', text: 'Reply via Unified Login' });
+      assert.ok(h2.world.to('fb', `/${IG_UNIFIED_ACCOUNT_ID}/messages`).some((r) => r.method === 'POST' && r.headers.authorization === `Bearer ${IG_UNIFIED_TOKEN}`));
+    } finally {
+      await h2.close();
+    }
   });
 });

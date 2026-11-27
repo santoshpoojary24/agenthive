@@ -27,6 +27,8 @@ export const IG_FB_PAGE_TOKEN = 'EAAQ_fb_page_test_token';
 export const IG_FB_PAGE_ID = '123456789012345';
 export const IG_FB_ACCOUNT_ID = '17841400000000002';
 export const IG_FB_OTHER_PAGE_ID = '123456789012346';
+export const IG_UNIFIED_TOKEN = 'EAAQ_unified_bisu_test_token';
+export const IG_UNIFIED_ACCOUNT_ID = '17841400000000004';
 export const WA_PHONE_ID = '109283746500001';
 export const WA_WABA_ID = '208374650000002';
 export const WA_TOKEN = 'EAAG_whatsapp_token_for_tests';
@@ -99,6 +101,7 @@ export class FakeWorld {
       instagramApi: b('igapi'),
       instagramAuth: `${b('igauth')}/authorize`,
       facebookGraph: b('fb'),
+      facebookAuth: `${b('fbauth')}/dialog/oauth`,
       googleAuth: `${b('gauth')}/auth`,
       googleToken: `${b('google')}/token`,
       googleUserinfo: `${b('google')}/userinfo`,
@@ -279,22 +282,73 @@ export class FakeWorld {
         return;
       }
       case 'fb': {
+        if (p === '/oauth/access_token' && r.method === 'GET' && r.query.code === 'unified_good') {
+          return out.json(200, { access_token: IG_UNIFIED_TOKEN });
+        }
+        if (this.bearer(r) === IG_UNIFIED_TOKEN) {
+          if (p === '/me/accounts' && r.method === 'GET') {
+            return out.json(200, { data: [] });
+          }
+          if (p === '/me/assigned_instagram_accounts' && r.method === 'GET') {
+            return out.json(200, {
+              data: [{ id: IG_UNIFIED_ACCOUNT_ID, username: 'acme_unified_ig', name: 'Acme Unified', profile_picture_url: 'https://example.com/unified.jpg' }],
+            });
+          }
+          if (p === `/${IG_UNIFIED_ACCOUNT_ID}/conversations` && r.method === 'GET') {
+            const sorted = [...this.igConversations].map((c) => ({ id: c.id, updated_time: c.messages[0]?.created_time ?? new Date(0).toISOString() }));
+            return out.json(200, { data: sorted.sort((a, b) => b.updated_time.localeCompare(a.updated_time)) });
+          }
+          if (p === `/${IG_UNIFIED_ACCOUNT_ID}/subscribed_apps` && r.method === 'GET') {
+            return out.json(200, { data: this.igFacebookLoginSubscribed ? [{ id: 'app1', subscribed_fields: ['messages'] }] : [] });
+          }
+          if (p === `/${IG_UNIFIED_ACCOUNT_ID}/subscribed_apps` && r.method === 'POST') {
+            this.igFacebookLoginSubscribed = true;
+            return out.json(200, { success: true });
+          }
+          const convMatch = /^\/(conv_[\w-]+)$/.exec(p);
+          if (convMatch && r.method === 'GET') {
+            const conv = this.igConversations.find((c) => c.id === convMatch[1]);
+            if (!conv) return out.json(400, { error: { message: 'Unsupported get request.', code: 100 } });
+            const limit = Number(/messages\.limit\((\d+)\)/.exec(r.query.fields ?? '')?.[1] ?? 25);
+            return out.json(200, { id: conv.id, messages: { data: conv.messages.slice(0, limit) } });
+          }
+          const msgMatch = /^\/(m_[\w.-]+)$/.exec(p);
+          if (msgMatch && r.method === 'GET') {
+            const message = this.igConversations.flatMap((c) => c.messages).find((m) => m.id === msgMatch[1]);
+            return message ? out.json(200, message) : out.json(400, { error: { message: 'Unsupported get request.', code: 100 } });
+          }
+          if (p.endsWith('/messages') && r.method === 'POST') {
+            if (this.igFailSend) return out.json(400, { error: { message: this.igFailSend.message, code: this.igFailSend.code, type: 'OAuthException' } });
+            return out.json(200, { recipient_id: r.body?.recipient?.id, message_id: `mid.fake${++this.mid}` });
+          }
+          return;
+        }
         if (this.bearer(r) === IG_FB_USER_TOKEN) {
           if (p === '/me/accounts' && r.method === 'GET') {
             const data = [{
               id: IG_FB_PAGE_ID,
               name: 'Acme Instagram Page',
-              access_token: IG_FB_PAGE_TOKEN,
-              instagram_business_account: { id: IG_FB_ACCOUNT_ID, username: 'acme_facebook_candles' },
             }];
             if (this.igFacebookMultiplePages) data.push({
               id: IG_FB_OTHER_PAGE_ID,
               name: 'Another Instagram Page',
+            });
+            return out.json(200, { data });
+          }
+          if (p === `/${IG_FB_PAGE_ID}` && r.method === 'GET') {
+            return out.json(200, {
+              id: IG_FB_PAGE_ID,
+              name: 'Acme Instagram Page',
+              access_token: IG_FB_PAGE_TOKEN,
+              instagram_business_account: { id: IG_FB_ACCOUNT_ID, username: 'acme_facebook_candles' },
+            });
+          }
+          if (p === `/${IG_FB_OTHER_PAGE_ID}` && r.method === 'GET') {
+            return out.json(200, {
+              id: IG_FB_OTHER_PAGE_ID,
+              name: 'Another Instagram Page',
               access_token: 'EAAQ_other_page_token',
               instagram_business_account: { id: '17841400000000003', username: 'another_instagram' },
-            });
-            return out.json(200, {
-              data,
             });
           }
           return out.json(401, { error: { message: 'Invalid OAuth access token.', type: 'OAuthException', code: 190 } });

@@ -14,6 +14,7 @@ import {
 
 export const GRAPH_VERSION = 'v23.0';
 const FACEBOOK_LOGIN = 'facebook_login';
+const UNIFIED_LOGIN = 'unified_login';
 const SCOPES = [
   'instagram_business_basic',
   'instagram_business_manage_messages',
@@ -69,12 +70,21 @@ function usesFacebookLogin(ctx: Pick<InstagramGraphContext, 'credentials'>): boo
   return ctx.credentials.extra?.authMode === FACEBOOK_LOGIN;
 }
 
+function usesUnifiedLogin(ctx: Pick<InstagramGraphContext, 'credentials'>): boolean {
+  return ctx.credentials.extra?.authMode === UNIFIED_LOGIN;
+}
+
+function usesFacebookGraph(ctx: Pick<InstagramGraphContext, 'credentials'>): boolean {
+  return usesFacebookLogin(ctx) || usesUnifiedLogin(ctx);
+}
+
 function instagramAccountPath(ctx: ActionContext): string {
-  return usesFacebookLogin(ctx) ? ctx.connection.accountId : 'me';
+  return usesFacebookGraph(ctx) ? ctx.connection.accountId : 'me';
 }
 
 function instagramConversationsPath(ctx: ActionContext): string {
-  if (!usesFacebookLogin(ctx)) return 'me/conversations';
+  if (!usesFacebookGraph(ctx)) return 'me/conversations';
+  if (usesUnifiedLogin(ctx)) return `${ctx.connection.accountId}/conversations`;
   const pageId = ctx.credentials.extra?.facebookPageId;
   if (!pageId) throw new AppError(500, 'ig_configuration', 'The Facebook Page ID is missing. Reconnect Instagram.');
   return `${pageId}/conversations`;
@@ -82,7 +92,7 @@ function instagramConversationsPath(ctx: ActionContext): string {
 
 async function graph<T = any>(ctx: InstagramGraphContext, path: string, req: Parameters<typeof api>[2] = {}): Promise<T> {
   try {
-    const graphUrl = usesFacebookLogin(ctx) ? ctx.endpoints.facebookGraph : ctx.endpoints.instagramGraph;
+    const graphUrl = usesFacebookGraph(ctx) ? ctx.endpoints.facebookGraph : ctx.endpoints.instagramGraph;
     return await api<T>(ctx.fetch, `${graphUrl}/${GRAPH_VERSION}/${path.replace(/^\//, '')}`, {
       ...req,
       headers: { authorization: `Bearer ${ctx.credentials.accessToken}`, ...(req.headers || {}) },
@@ -106,24 +116,88 @@ async function loadProfile(env: ConnectorEnv, accessToken: string): Promise<Acco
   };
 }
 
+async function resolveAssignedInstagramAccounts(env: ConnectorEnv, userToken: string, requestedSelector: string): Promise<{ credentials: Credentials; account: AccountInfo } | null> {
+  const res = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/me/assigned_instagram_accounts`, {
+    query: { fields: 'id,username,name,profile_picture_url', limit: 100 },
+    headers: { authorization: `Bearer ${userToken}` },
+  }).catch(() => null);
+  const assigned = (Array.isArray(res?.data) ? res.data : []).filter((a: any) => a?.id);
+  if (!assigned.length) return null;
+
+  const cleanSelector = requestedSelector.replace(/^@/, '').toLowerCase();
+  const selected = requestedSelector
+    ? assigned.filter((a: any) => String(a.id) === requestedSelector || String(a.username || '').toLowerCase() === cleanSelector)
+    : assigned;
+  if (requestedSelector && !selected.length) {
+    throw new AppError(400, 'ig_page_not_found', 'That Instagram account or Page ID was not found among the accounts granted to this token.');
+  }
+  const ig = selected.length === 1 ? selected[0] : undefined;
+  if (!ig) {
+    const choices = assigned.map((a: any) => `${a.username ? `@${a.username}` : a.name || 'Instagram'} (${String(a.id)})`).join(', ');
+    throw new AppError(400, 'ig_page_ambiguous', `This token can access multiple Instagram accounts: ${choices}. Enter the Instagram account ID you want to connect.`);
+  }
+  return {
+    credentials: {
+      accessToken: userToken,
+      extra: { authMode: UNIFIED_LOGIN },
+    },
+    account: {
+      id: String(ig.id),
+      name: ig.username ? `@${ig.username}` : ig.name || String(ig.id),
+      meta: {
+        authMode: UNIFIED_LOGIN,
+        username: ig.username,
+        name: ig.name,
+        picture: ig.profile_picture_url,
+      },
+    },
+  };
+}
+
 async function resolveFacebookLogin(env: ConnectorEnv, userToken: string, requestedPageId: string): Promise<{ credentials: Credentials; account: AccountInfo }> {
-  if (requestedPageId && !/^\d+$/.test(requestedPageId)) throw new AppError(400, 'bad_request', 'Enter the numeric Facebook Page ID, not the Page name or Instagram username.');
   const pages = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/me/accounts`, {
-    query: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 },
+    query: { fields: 'id,name', limit: 100 },
     headers: { authorization: `Bearer ${userToken}` },
   });
-  const linked = (Array.isArray(pages?.data) ? pages.data : []).filter((page: any) => page?.instagram_business_account?.id);
-  if (!linked.length) {
+  const availablePages = (Array.isArray(pages?.data) ? pages.data : []).filter((page: any) => page?.id);
+  if (!availablePages.length) {
+    const unified = await resolveAssignedInstagramAccounts(env, userToken, requestedPageId);
+    if (unified) return unified;
     throw new AppError(
       400,
       'ig_page_required',
-      'No linked Instagram Professional account was found on the Facebook Pages this token can access. Link your Instagram Business or Creator account to a Facebook Page, then grant the app access to that Page and the instagram_basic, instagram_manage_messages, pages_manage_metadata, and pages_show_list permissions.',
+      'This Facebook User token cannot list any Pages or assigned Instagram accounts. Generate it via Unified Login (assigned Instagram accounts) or with pages_show_list, instagram_basic, instagram_manage_messages, and pages_manage_metadata permissions for a Page linked to Instagram.',
     );
   }
-  const page = requestedPageId ? linked.find((candidate: any) => String(candidate.id) === requestedPageId) : linked.length === 1 ? linked[0] : undefined;
-  if (requestedPageId && !page) {
-    throw new AppError(400, 'ig_page_not_found', 'That Page ID is not available to this token with a linked Instagram Professional account. Check the Page ID and grant your app access to the Page.');
+  const selectedPages = requestedPageId
+    ? /^\d+$/.test(requestedPageId)
+      ? availablePages.filter((candidate: any) => String(candidate.id) === requestedPageId)
+      : []
+    : availablePages;
+  const linked = (await Promise.all(selectedPages.map(async (candidate: any) => {
+    const page = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/${candidate.id}`, {
+      query: { fields: 'id,name,access_token,instagram_business_account{id,username},connected_instagram_account{id,username}' },
+      headers: { authorization: `Bearer ${userToken}` },
+    });
+    const igAccount = page?.instagram_business_account?.id ? page.instagram_business_account : page?.connected_instagram_account;
+    return { ...candidate, ...page, instagram_business_account: igAccount };
+  }))).filter((page: any) => page?.instagram_business_account?.id);
+  if (!linked.length) {
+    const unified = await resolveAssignedInstagramAccounts(env, userToken, requestedPageId);
+    if (unified) return unified;
+    if (requestedPageId && !/^\d+$/.test(requestedPageId)) {
+      throw new AppError(400, 'bad_request', 'Enter the numeric Facebook Page ID, not the Page name or Instagram username.');
+    }
+    if (requestedPageId && !selectedPages.length) {
+      throw new AppError(400, 'ig_page_not_found', 'That Page ID is not available to this token with a linked Instagram Professional account. Check the Page ID and grant your app access to the Page.');
+    }
+    throw new AppError(
+      400,
+      'ig_page_required',
+      'No linked Instagram Professional account was found on the Facebook Pages this token can access. In Meta Business Suite, confirm the Instagram Business or Creator account is linked to one of these Pages, then ensure the app has instagram_basic, instagram_manage_messages, and pages_manage_metadata access.',
+    );
   }
+  const page = requestedPageId ? linked[0] : linked.length === 1 ? linked[0] : undefined;
   if (!page) {
     const choices = linked.map((candidate: any) => `${String(candidate.name || 'Facebook Page')} (${String(candidate.id)})`).join(', ');
     throw new AppError(400, 'ig_page_ambiguous', `This token can access multiple Pages linked to Instagram: ${choices}. Enter the Page ID for the Instagram account you want to connect.`);
@@ -363,16 +437,23 @@ async function diagnoseInstagram(ctx: ActionContext): Promise<CheckStep[]> {
   // 1. Token + account type
   let me: any;
   try {
-    me = await graph<any>(ctx, instagramAccountPath(ctx), { query: { fields: 'id,user_id,username,account_type' } });
-    const type = String(me.account_type ?? '');
-    if (type && !/BUSINESS|CREATOR/i.test(type)) {
-      steps.push({ key: 'account', title: 'Instagram account type', status: 'fail', detail: `Instagram reports this as a “${type}” account.`, fix: 'Messaging only works with Professional accounts. In the Instagram app: Settings → Account type and tools → Switch to professional account (free, and you can switch back).' });
+    if (usesUnifiedLogin(ctx)) {
+      const assigned = await graph<any>(ctx, 'me/assigned_instagram_accounts', { query: { fields: 'id,username,name', limit: 100 } });
+      me = (Array.isArray(assigned?.data) ? assigned.data : []).find((a: any) => String(a.id) === id);
+      if (!me) throw new AppError(401, 'ig_token_invalid', 'This Instagram account is no longer assigned to the Unified Login token. Reconnect Instagram in Apps.');
+      steps.push({ key: 'account', title: 'Your Instagram account', status: 'ok', detail: `@${me.username ?? id} is connected via Meta Unified Login and the access token works.` });
     } else {
-      steps.push({ key: 'account', title: 'Your Instagram account', status: 'ok', detail: `@${me.username ?? id} is a ${/CREATOR/i.test(type) ? 'Creator' : 'Business'} account and the access token works.` });
+      me = await graph<any>(ctx, instagramAccountPath(ctx), { query: { fields: 'id,user_id,username,account_type' } });
+      const type = String(me.account_type ?? '');
+      if (type && !/BUSINESS|CREATOR/i.test(type)) {
+        steps.push({ key: 'account', title: 'Instagram account type', status: 'fail', detail: `Instagram reports this as a “${type}” account.`, fix: 'Messaging only works with Professional accounts. In the Instagram app: Settings → Account type and tools → Switch to professional account (free, and you can switch back).' });
+      } else {
+        steps.push({ key: 'account', title: 'Your Instagram account', status: 'ok', detail: `@${me.username ?? id} is a ${/CREATOR/i.test(type) ? 'Creator' : 'Business'} account and the access token works.` });
+      }
     }
   } catch (e) {
-    const fix = usesFacebookLogin(ctx)
-      ? 'Generate a new Facebook User token with access to the linked Page and required Instagram messaging permissions, then reconnect.'
+    const fix = usesFacebookGraph(ctx)
+      ? 'Generate a new Unified Login or Facebook User token with the required Instagram messaging permissions, then reconnect.'
       : 'Generate a new token in Meta for Developers → your app → Instagram → API setup with Instagram login → Generate token, then connect again.';
     steps.push({ key: 'account', title: 'Access token', status: 'fail', detail: (e as Error).message, fix });
     return steps;
@@ -441,6 +522,19 @@ export const instagram: ConnectorDef = {
     platformKeys: { id: 'meta.app_id', secret: 'meta.app_secret' },
     scopes: SCOPES,
     buildAuthUrl: ({ env, clientId, redirectUri, state, scopes }) => {
+      const configId = env.settings.get('meta.config_id')?.trim();
+      if (configId) {
+        const u = new URL(env.endpoints.facebookAuth);
+        u.searchParams.set('client_id', clientId);
+        u.searchParams.set('config_id', configId);
+        u.searchParams.set('display', 'popup');
+        u.searchParams.set('override_default_response_type', 'true');
+        u.searchParams.set('redirect_uri', redirectUri);
+        u.searchParams.set('response_type', 'code');
+        u.searchParams.set('state', state);
+        u.searchParams.set('prompt', 'login');
+        return u.toString();
+      }
       const u = new URL(env.endpoints.instagramAuth);
       u.searchParams.set('client_id', clientId);
       u.searchParams.set('redirect_uri', redirectUri);
@@ -452,6 +546,20 @@ export const instagram: ConnectorDef = {
       return u.toString();
     },
     exchange: async ({ env, clientId, clientSecret, redirectUri, code }) => {
+      const configId = env.settings.get('meta.config_id')?.trim();
+      if (configId) {
+        const tok = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/oauth/access_token`, {
+          query: {
+            client_id: clientId,
+            client_secret: clientSecret,
+            redirect_uri: redirectUri,
+            code: code.replace(/#_$/, ''),
+          },
+        });
+        const accessToken = String(tok?.access_token ?? '');
+        if (!accessToken) throw new AppError(502, 'ig_error', 'Meta did not return an access token.');
+        return resolveFacebookLogin(env, accessToken, '');
+      }
       const short = await api<any>(env.fetch, `${env.endpoints.instagramApi}/oauth/access_token`, {
         method: 'POST',
         form: { client_id: clientId, client_secret: clientSecret, grant_type: 'authorization_code', redirect_uri: redirectUri, code: code.replace(/#_$/, '') },
@@ -469,6 +577,9 @@ export const instagram: ConnectorDef = {
       };
     },
     refresh: async ({ env, credentials }) => {
+      if (credentials.extra?.authMode === FACEBOOK_LOGIN || credentials.extra?.authMode === UNIFIED_LOGIN) {
+        return credentials;
+      }
       const r = await api<any>(env.fetch, `${env.endpoints.instagramGraph}/refresh_access_token`, {
         query: { grant_type: 'ig_refresh_token', access_token: credentials.accessToken },
       });
@@ -643,7 +754,13 @@ export const instagram: ConnectorDef = {
       risk: 'read',
       params: S.object({}),
       run: async (ctx) =>
-        graph(ctx, instagramAccountPath(ctx), { query: { fields: 'id,user_id,username,name,account_type,followers_count,follows_count,media_count,biography' } }),
+        graph(ctx, instagramAccountPath(ctx), {
+          query: {
+            fields: usesUnifiedLogin(ctx)
+              ? 'id,username,name,followers_count,follows_count,media_count,biography'
+              : 'id,user_id,username,name,account_type,followers_count,follows_count,media_count,biography',
+          },
+        }),
     },
     {
       key: 'list_recent_posts',
