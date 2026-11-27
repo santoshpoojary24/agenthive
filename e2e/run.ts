@@ -480,19 +480,19 @@ await step('settings: the AI tab says whether the team can think, and the budget
   await page.getByText(/of your ₹450 limit/).first().waitFor();
 });
 
-await step('currency: rupees by default, one button switches it, the amounts follow and the choice is remembered', async () => {
+await step('currency is managed in Budget settings and no currency selector remains in the top bar', async () => {
   await page.goto(base);
-  const chip = page.getByTestId('currency-chip');
-  await chip.waitFor();
-  assert.match((await chip.textContent()) ?? '', /₹\s*INR/);
-  await page.getByRole('button', { name: /Change currency/ }).click();
-  await page.getByRole('menuitem', { name: /US dollar/ }).click();
+  assert.equal(await page.getByTestId('currency-chip').count(), 0);
+  await page.goto(`${base}/settings/budget`);
+  const currency = page.getByLabel('Currency', { exact: true });
+  await currency.waitFor();
+  assert.equal(await currency.inputValue(), 'INR');
+  await currency.selectOption('USD');
+  await page.goto(base);
   await page.getByText(/of your \$5\.00 limit/).first().waitFor();
   await snap('66-currency-usd');
   await page.reload();
-  assert.match((await page.getByTestId('currency-chip').textContent()) ?? '', /\$\s*USD/);
   await page.getByText(/of your \$5\.00 limit/).first().waitFor();
-  // the exchange rate can be set on the Budget tab
   await page.goto(`${base}/settings/budget`);
   await page.getByLabel('Currency', { exact: true }).selectOption('INR');
   await page.getByLabel('Exchange rate').fill('100');
@@ -502,6 +502,19 @@ await step('currency: rupees by default, one button switches it, the amounts fol
   await snap('67-currency-rate');
   await page.getByRole('button', { name: 'Use the starting rate' }).click();
   assert.equal(await page.getByLabel('Limit in Indian rupees').inputValue(), '450');
+});
+
+await step('the top-bar bell opens a notifications page where an item can be deleted', async () => {
+  const title = 'E2E notification for delete';
+  const workspaceId = base.split('/')[2]!;
+  const id = h.svc.notifications.create({ workspaceId, kind: 'test', title, body: 'This notification can be removed.' });
+  assert.ok(id);
+  await page.goto(base);
+  await page.getByRole('button', { name: /Notifications/ }).click();
+  await page.waitForURL(/\/notifications$/);
+  await page.getByText(title, { exact: true }).waitFor();
+  await page.getByRole('button', { name: `Delete notification: ${title}` }).click();
+  await page.getByText(title, { exact: true }).waitFor({ state: 'detached' });
 });
 
 await step('the left bar is short: company areas live under "Your company", and the ones you pin appear in the bar', async () => {
@@ -1830,7 +1843,7 @@ for (const theme of ['light', 'dark'] as const) {
       await p.getByLabel('Password').fill('a-very-good-password');
       await p.getByRole('button', { name: /Sign in|Log in/ }).click();
       await p.waitForURL(/\/w\//);
-      const routes = ['', '/inbox', '/team', '/calls', '/approvals', '/knowledge', '/apps', '/assistant', '/automations', '/activity', '/people', '/bookings', '/knowledge?tab=gaps', '/knowledge?tab=lessons', '/settings/workspace', '/settings/features', '/settings/ai', '/settings/budget', '/settings/team', '/settings/platform', '/profile'];
+      const routes = ['', '/inbox', '/team', '/calls', '/approvals', '/knowledge', '/apps', '/assistant', '/automations', '/activity', '/notifications', '/people', '/bookings', '/knowledge?tab=gaps', '/knowledge?tab=lessons', '/settings/workspace', '/settings/features', '/settings/ai', '/settings/budget', '/settings/team', '/settings/platform', '/profile'];
       const wide: string[] = [];
       for (const r of routes) {
         await p.goto(`${base}${r}`);

@@ -28,6 +28,7 @@ const Automations = lazy(() => import('./pages/Automations'));
 const AutomationEditor = lazy(() => import('./pages/AutomationEditor'));
 const Approvals = lazy(() => import('./pages/Approvals'));
 const ActivityPage = lazy(() => import('./pages/Activity'));
+const NotificationsPage = lazy(() => import('./pages/Notifications'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 const ProfilePage = lazy(() => import('./pages/Profile'));
 const Agency = lazy(() => import('./pages/Agency'));
@@ -149,6 +150,7 @@ export function App() {
             <Route path="engineer/:sid" element={<Engineer />} />
             <Route path="approvals" element={<Approvals />} />
             <Route path="activity" element={<ActivityPage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/:tab" element={<SettingsPage />} />

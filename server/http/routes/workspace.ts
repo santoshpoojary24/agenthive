@@ -326,6 +326,10 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
       res.json({ ok: true });
     }),
   );
+  r.delete('/notifications/:id', viewer, (req, res) => {
+    svc.notifications.delete(req.ws!.id, req.user!.id, String(req.params.id));
+    res.json({ ok: true });
+  });
   r.get(
     '/activity',
     viewer,

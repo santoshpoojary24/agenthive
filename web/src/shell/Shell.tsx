@@ -1,21 +1,18 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { BellRing, Building2, Code2, Check, ChevronsUpDown, Home, LayoutGrid, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, PauseCircle, Plug, Plus, Search, Settings, Sparkles, Workflow, type LucideIcon } from 'lucide-react';
 import { useSession, useWs } from '../lib/session';
 import { usePrefs } from '../lib/prefs';
 import { useBrandTheme } from '../lib/brand';
 import { useAction, useWQuery } from '../lib/query';
-import type { Agent, Notification } from '../lib/types';
-import { timeAgo } from '../lib/format';
+import type { Agent } from '../lib/types';
 import { Button, IconButton, Kbd, Loading, Notice } from '../ui/kit';
 import { Menu, MenuDivider, MenuItem } from '../ui/overlay';
 import { StaffBadge, PersonBadge } from '../ui/badge';
 import { CommandPalette } from './CommandPalette';
 import { AssistantLauncher } from './AssistantLauncher';
 import { WorkspaceOnboarding } from './WorkspaceOnboarding';
-import { CurrencySwitcher } from '../ui/CurrencySwitcher';
 import { CreditsWallet } from './CreditsWallet';
 import { useCurrency } from '../lib/currency';
 import { COMPANY_ITEMS, isCompanyPath, useSidebarPrefs } from '../lib/nav';
@@ -251,57 +248,20 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   );
 }
 
-function Notifications() {
-  const { api, to, wid } = useWs();
+function NotificationsLink() {
+  const { to } = useWs();
   const nav = useNavigate();
-  const q = useQuery({ queryKey: ['w', wid, '/notifications'], queryFn: () => api.get<{ notifications: Notification[]; unread: number }>('/notifications'), refetchInterval: 10000 });
-  const read = useAction((id?: string) => api.post('/notifications/read', { id }), { invalidate: ['/notifications', ''] });
+  const q = useWQuery<{ unread: number }>('/notifications', { poll: 10000 });
   const unread = q.data?.unread ?? 0;
   return (
-    <Menu
-      width="w-[22rem] max-w-[calc(100vw-2rem)]"
-      trigger={({ toggle, props }) => (
-        <IconButton label={unread ? `Notifications, ${unread} unread` : 'Notifications'} onClick={toggle} {...props} className="relative">
-          <BellRing size={19} />
-          {unread > 0 && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-bg bg-signal" />}
-        </IconButton>
-      )}
+    <IconButton
+      label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+      onClick={() => nav(to('notifications'))}
+      className="relative"
     >
-      {(close) => (
-        <div>
-          <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-sm font-semibold">Notifications</span>
-            {unread > 0 && (
-              <button className="text-[13px] text-brand hover:underline" onClick={() => read.mutate(undefined)}>
-                Mark all read
-              </button>
-            )}
-          </div>
-          <ul className="max-h-[24rem] overflow-y-auto">
-            {(q.data?.notifications ?? []).length === 0 && <li className="px-3 py-8 text-center text-sm text-muted">Nothing new. Your team will tell you here when something needs you.</li>}
-            {(q.data?.notifications ?? []).map((n) => (
-              <li key={n.id}>
-                <button
-                  className={clsx('flex w-full gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-panel2', !n.readAt && 'bg-brand-tint/40')}
-                  onClick={() => {
-                    if (!n.readAt) read.mutate(n.id);
-                    close();
-                    if (n.link) nav(to(n.link));
-                  }}
-                >
-                  <span className={clsx('mt-1.5 size-2 shrink-0 rounded-full', n.readAt ? 'bg-transparent' : 'bg-brand')} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium leading-snug">{n.title}</span>
-                    {n.body && <span className="mt-0.5 line-clamp-2 block text-[13px] text-muted">{n.body}</span>}
-                    <span className="mt-0.5 block text-xs text-faint">{timeAgo(n.createdAt)}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </Menu>
+      <BellRing size={19} />
+      {unread > 0 && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-bg bg-signal" />}
+    </IconButton>
   );
 }
 
@@ -424,9 +384,8 @@ export function Shell() {
                 Pause all
               </Button>
             )}
-            <CurrencySwitcher />
             <CreditsWallet />
-            <Notifications />
+            <NotificationsLink />
           </div>
         </div>
         {ws.paused && (

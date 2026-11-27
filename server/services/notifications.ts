@@ -78,4 +78,13 @@ export class NotificationService {
       );
     }
   }
+
+  delete(workspaceId: string, userId: string, id: string): void {
+    this.db.run(
+      `DELETE FROM notifications WHERE id = ? AND workspace_id = ? AND (user_id IS NULL OR user_id = ?)`,
+      id,
+      workspaceId,
+      userId,
+    );
+  }
 }
