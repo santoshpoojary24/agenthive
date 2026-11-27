@@ -13,6 +13,7 @@ import {
 } from './types.ts';
 
 export const GRAPH_VERSION = 'v23.0';
+const FACEBOOK_LOGIN = 'facebook_login';
 const SCOPES = [
   'instagram_business_basic',
   'instagram_business_manage_messages',
@@ -62,9 +63,27 @@ function friendlyGraphError(e: unknown): Error {
   return new AppError(502, 'ig_error', `Instagram error: ${e.message}`);
 }
 
-async function graph<T = any>(ctx: Pick<ActionContext, 'fetch' | 'endpoints' | 'credentials'>, path: string, req: Parameters<typeof api>[2] = {}): Promise<T> {
+type InstagramGraphContext = Pick<ActionContext, 'fetch' | 'endpoints' | 'credentials'>;
+
+function usesFacebookLogin(ctx: Pick<InstagramGraphContext, 'credentials'>): boolean {
+  return ctx.credentials.extra?.authMode === FACEBOOK_LOGIN;
+}
+
+function instagramAccountPath(ctx: ActionContext): string {
+  return usesFacebookLogin(ctx) ? ctx.connection.accountId : 'me';
+}
+
+function instagramConversationsPath(ctx: ActionContext): string {
+  if (!usesFacebookLogin(ctx)) return 'me/conversations';
+  const pageId = ctx.credentials.extra?.facebookPageId;
+  if (!pageId) throw new AppError(500, 'ig_configuration', 'The Facebook Page ID is missing. Reconnect Instagram.');
+  return `${pageId}/conversations`;
+}
+
+async function graph<T = any>(ctx: InstagramGraphContext, path: string, req: Parameters<typeof api>[2] = {}): Promise<T> {
   try {
-    return await api<T>(ctx.fetch, `${ctx.endpoints.instagramGraph}/${GRAPH_VERSION}/${path.replace(/^\//, '')}`, {
+    const graphUrl = usesFacebookLogin(ctx) ? ctx.endpoints.facebookGraph : ctx.endpoints.instagramGraph;
+    return await api<T>(ctx.fetch, `${graphUrl}/${GRAPH_VERSION}/${path.replace(/^\//, '')}`, {
       ...req,
       headers: { authorization: `Bearer ${ctx.credentials.accessToken}`, ...(req.headers || {}) },
     });
@@ -87,8 +106,58 @@ async function loadProfile(env: ConnectorEnv, accessToken: string): Promise<Acco
   };
 }
 
+async function resolveFacebookLogin(env: ConnectorEnv, userToken: string, requestedPageId: string): Promise<{ credentials: Credentials; account: AccountInfo }> {
+  if (requestedPageId && !/^\d+$/.test(requestedPageId)) throw new AppError(400, 'bad_request', 'Enter the numeric Facebook Page ID, not the Page name or Instagram username.');
+  const pages = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/me/accounts`, {
+    query: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 },
+    headers: { authorization: `Bearer ${userToken}` },
+  });
+  const linked = (Array.isArray(pages?.data) ? pages.data : []).filter((page: any) => page?.instagram_business_account?.id);
+  if (!linked.length) {
+    throw new AppError(
+      400,
+      'ig_page_required',
+      'No linked Instagram Professional account was found on the Facebook Pages this token can access. Link your Instagram Business or Creator account to a Facebook Page, then grant the app access to that Page and the instagram_basic, instagram_manage_messages, pages_manage_metadata, and pages_show_list permissions.',
+    );
+  }
+  const page = requestedPageId ? linked.find((candidate: any) => String(candidate.id) === requestedPageId) : linked.length === 1 ? linked[0] : undefined;
+  if (requestedPageId && !page) {
+    throw new AppError(400, 'ig_page_not_found', 'That Page ID is not available to this token with a linked Instagram Professional account. Check the Page ID and grant your app access to the Page.');
+  }
+  if (!page) {
+    const choices = linked.map((candidate: any) => `${String(candidate.name || 'Facebook Page')} (${String(candidate.id)})`).join(', ');
+    throw new AppError(400, 'ig_page_ambiguous', `This token can access multiple Pages linked to Instagram: ${choices}. Enter the Page ID for the Instagram account you want to connect.`);
+  }
+  const accessToken = String(page.access_token ?? '');
+  if (!accessToken) {
+    throw new AppError(400, 'ig_page_token_missing', 'Meta did not return a Page access token. Grant the app access to this Facebook Page, then generate a new Facebook User token with the required permissions.');
+  }
+  const igId = String(page.instagram_business_account.id);
+  const profile = await api<any>(env.fetch, `${env.endpoints.facebookGraph}/${GRAPH_VERSION}/${igId}`, {
+    query: { fields: 'id,username,name,account_type,profile_picture_url' },
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  return {
+    credentials: {
+      accessToken,
+      extra: { authMode: FACEBOOK_LOGIN, facebookPageId: String(page.id) },
+    },
+    account: {
+      id: String(profile.id || igId),
+      name: profile.username ? `@${profile.username}` : profile.name || igId,
+      meta: {
+        authMode: FACEBOOK_LOGIN,
+        facebookPageId: String(page.id),
+        username: profile.username,
+        accountType: profile.account_type,
+        picture: profile.profile_picture_url,
+      },
+    },
+  };
+}
+
 /** Subscribe the app to this account's webhook fields. Safe to call repeatedly. */
-async function subscribeWebhooks(ctx: Pick<ActionContext, 'fetch' | 'endpoints' | 'credentials'>, igId: string) {
+async function subscribeWebhooks(ctx: ActionContext, igId: string) {
   return graph(ctx, `${igId}/subscribed_apps`, {
     method: 'POST',
     query: { subscribed_fields: 'messages,messaging_postbacks,comments' },
@@ -264,7 +333,7 @@ async function pollInstagram(ctx: ActionContext, cursorRaw: string | undefined):
   if (cursorRaw && now - cur.lastCall < (idle ? IDLE_EVERY_MS : ACTIVE_EVERY_MS)) return { events: [] };
 
   try {
-    const list = await graph<any>(ctx, 'me/conversations', { query: { platform: 'instagram', fields: 'id,updated_time', limit: MAX_CONVERSATIONS } });
+    const list = await graph<any>(ctx, instagramConversationsPath(ctx), { query: { platform: 'instagram', fields: 'id,updated_time', limit: MAX_CONVERSATIONS } });
     const floor = Math.floor(cur.since / 1000) * 1000;
     const changed: { id: string; at: number }[] = (list?.data ?? []).map((c: any) => ({ id: String(c.id), at: toMs(c.updated_time) })).filter((c: { id: string; at: number }) => c.id && c.at >= floor);
     const events: InboundEvent[] = [];
@@ -294,7 +363,7 @@ async function diagnoseInstagram(ctx: ActionContext): Promise<CheckStep[]> {
   // 1. Token + account type
   let me: any;
   try {
-    me = await graph<any>(ctx, 'me', { query: { fields: 'user_id,username,account_type' } });
+    me = await graph<any>(ctx, instagramAccountPath(ctx), { query: { fields: 'id,user_id,username,account_type' } });
     const type = String(me.account_type ?? '');
     if (type && !/BUSINESS|CREATOR/i.test(type)) {
       steps.push({ key: 'account', title: 'Instagram account type', status: 'fail', detail: `Instagram reports this as a “${type}” account.`, fix: 'Messaging only works with Professional accounts. In the Instagram app: Settings → Account type and tools → Switch to professional account (free, and you can switch back).' });
@@ -302,13 +371,16 @@ async function diagnoseInstagram(ctx: ActionContext): Promise<CheckStep[]> {
       steps.push({ key: 'account', title: 'Your Instagram account', status: 'ok', detail: `@${me.username ?? id} is a ${/CREATOR/i.test(type) ? 'Creator' : 'Business'} account and the access token works.` });
     }
   } catch (e) {
-    steps.push({ key: 'account', title: 'Access token', status: 'fail', detail: (e as Error).message, fix: 'Generate a new token in Meta for Developers → your app → Instagram → API setup with Instagram login → Generate token, then connect again.' });
+    const fix = usesFacebookLogin(ctx)
+      ? 'Generate a new Facebook User token with access to the linked Page and required Instagram messaging permissions, then reconnect.'
+      : 'Generate a new token in Meta for Developers → your app → Instagram → API setup with Instagram login → Generate token, then connect again.';
+    steps.push({ key: 'account', title: 'Access token', status: 'fail', detail: (e as Error).message, fix });
     return steps;
   }
 
   // 2. Permission to read and send messages
   try {
-    await graph(ctx, 'me/conversations', { query: { platform: 'instagram', limit: 1 } });
+    await graph(ctx, instagramConversationsPath(ctx), { query: { platform: 'instagram', limit: 1 } });
     steps.push({ key: 'messages', title: 'Permission to read and answer messages', status: 'ok', detail: 'Instagram lets AgentHive read your conversations and reply.' });
   } catch (e) {
     steps.push({
@@ -409,7 +481,7 @@ export const instagram: ConnectorDef = {
   },
 
   token: {
-    helpUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login',
+    helpUrl: 'https://developers.facebook.com/documentation/business-messaging/instagram-messaging/get-started',
     notes: [
       {
         tone: 'signal',
@@ -418,17 +490,15 @@ export const instagram: ConnectorDef = {
       },
       {
         tone: 'info',
-        title: 'No webhook, tunnel or public address needed',
-        body: 'Once you paste the token, AgentHive checks for new messages every few seconds by itself. It works on a laptop or a server. You can add a webhook later if you want instant delivery.',
+        title: 'Polling or instant delivery',
+        body: 'An IGAA token is checked for new messages every few seconds without a webhook. An EAA Facebook User token uses your linked Facebook Page; configure the Instagram messages webhook for instant incoming delivery.',
       },
     ],
     instructions: [
       'Make sure the Instagram account is a **professional account** (see the note above).',
-      'Open **developers.facebook.com** and log in with any Facebook account (a Facebook Page is not needed). Choose **My Apps → Create App**, pick the **Business** type (or “Other”), give it any name and create it.',
-      'On the app’s dashboard find **Instagram** and click **Set up**, then choose **API setup with Instagram login**.',
-      'In step 1, **Generate access tokens**, click **Add account**, sign in to your Instagram professional account and allow access.',
-      'Click **Generate token** next to the account and copy the long token. It starts with **IGAA**.',
-      'Paste it below and press Connect. AgentHive finds the account by itself. Then use **Test the connection** on the app to see a ✓ for every check.',
+      'For an **IGAA** token: in Meta for Developers, open **Instagram → API setup with Instagram login → Generate access tokens**, add your Instagram account, and generate its token.',
+      'For an **EAA** Facebook User token: use Meta’s Instagram Messaging / Facebook Login flow. Your Instagram Professional account must be linked to a Facebook Page, and the token needs access to that Page plus `instagram_basic`, `instagram_manage_messages`, `pages_manage_metadata`, and `pages_show_list`. AgentHive exchanges it for that Page’s token.',
+      'Paste the token below and press Connect. If the token can access multiple linked Pages, enter the Facebook Page ID for the Instagram account you want. Then use **Test the connection** on the app.',
     ],
     troubleshooting: [
       {
@@ -437,7 +507,7 @@ export const instagram: ConnectorDef = {
       },
       {
         problem: 'The token is rejected',
-        fix: 'Copy the whole token again with Generate token. It is one long line that starts with IGAA. A token starting with EAA is a Facebook token and will not work here, and an email or password never will.',
+        fix: 'Use an IGAA token from Instagram Login, or an EAA Facebook User token with a linked Facebook Page and the Instagram messaging permissions. A Facebook User token must be able to list the Page and obtain its Page access token.',
       },
       {
         problem: 'Connected, but customers get no reply',
@@ -445,18 +515,24 @@ export const instagram: ConnectorDef = {
       },
       {
         problem: 'Do I need to renew the token?',
-        fix: 'No. AgentHive renews it before it expires (every 60 days).',
+        fix: 'Instagram Login tokens are refreshed automatically. Facebook Login uses the linked Page access token; reconnect with a new Facebook User token if Meta revokes or expires it.',
       },
     ],
     fields: [
-      { key: 'accessToken', label: 'Instagram access token', secret: true, placeholder: 'IGAA…' },
+      { key: 'accessToken', label: 'Instagram or Facebook User access token', secret: true, placeholder: 'IGAA… or EAA…' },
+      { key: 'pageId', label: 'Facebook Page ID (EAA token only)', optional: true, placeholder: 'Numeric Page ID', help: 'Leave blank when the token can access only one linked Page. If it can access multiple Pages, paste the Page ID connected to the Instagram account.' },
       { key: 'appSecret', label: 'Meta app secret (only if this account uses its own Meta app)', secret: true, optional: true, help: 'Used to verify that incoming webhooks really come from Meta.' },
     ],
     verify: async (env, input) => {
       const accessToken = (input.accessToken || '').trim();
       if (!accessToken) throw new AppError(400, 'bad_request', 'Paste your Instagram access token.');
-      if (/\s/.test(accessToken) || accessToken.includes('@')) throw new AppError(400, 'bad_request', 'That does not look like an access token. A token is one long string of letters and numbers (it starts with IGAA). It is not your email or password.');
-      if (/^EAA/.test(accessToken)) throw new AppError(400, 'bad_request', 'That is a Facebook token (it starts with EAA). Use the token from Instagram → API setup with Instagram login → Generate token. It starts with IGAA.');
+      if (/\s/.test(accessToken) || accessToken.includes('@')) throw new AppError(400, 'bad_request', 'That does not look like an access token. Paste one long token from Instagram Login (IGAA) or Facebook Login (EAA), not an email or password.');
+      if (/^EAA/.test(accessToken)) {
+        const connected = await resolveFacebookLogin(env, accessToken, (input.pageId || '').trim());
+        const extra = { ...(connected.credentials.extra ?? {}) };
+        if (input.appSecret?.trim()) extra.appSecret = input.appSecret.trim();
+        return { ...connected, credentials: { ...connected.credentials, extra } };
+      }
       const account = await loadProfile(env, accessToken).catch((e) => {
         throw friendlyGraphError(e);
       });
@@ -567,7 +643,7 @@ export const instagram: ConnectorDef = {
       risk: 'read',
       params: S.object({}),
       run: async (ctx) =>
-        graph(ctx, 'me', { query: { fields: 'user_id,username,name,account_type,followers_count,follows_count,media_count,biography' } }),
+        graph(ctx, instagramAccountPath(ctx), { query: { fields: 'id,user_id,username,name,account_type,followers_count,follows_count,media_count,biography' } }),
     },
     {
       key: 'list_recent_posts',
@@ -576,7 +652,7 @@ export const instagram: ConnectorDef = {
       risk: 'read',
       params: S.object({ limit: S.integer('How many posts (1-25)') }),
       run: async (ctx, p) => {
-        const r = await graph(ctx, 'me/media', {
+        const r = await graph(ctx, `${instagramAccountPath(ctx)}/media`, {
           query: { fields: 'id,caption,media_type,permalink,timestamp,like_count,comments_count', limit: Math.min(Math.max(Number(p.limit) || 10, 1), 25) },
         });
         return { posts: r.data ?? [] };

@@ -57,7 +57,7 @@ export interface ConnectionView {
 }
 
 /** Meta keys that are safe to show in the UI (never secrets). */
-const SAFE_META = ['mode', 'webhookSubscribed', 'username', 'accountType', 'picture', 'display', 'email', 'notice', 'lastWebhookAt', 'lastPollAt', 'pollError', 'callChannel', 'phoneNumber', 'voiceWebhookSet', 'style', 'voiceAgentId'];
+const SAFE_META = ['mode', 'authMode', 'facebookPageId', 'webhookSubscribed', 'username', 'accountType', 'picture', 'display', 'email', 'notice', 'lastWebhookAt', 'lastPollAt', 'pollError', 'callChannel', 'phoneNumber', 'voiceWebhookSet', 'style', 'voiceAgentId'];
 
 /** Why Meta (or anyone on the internet) could not call this server, in words a business owner can act on. Null if the address looks fine. */
 export function addressProblem(url: string | undefined): string | null {
@@ -200,7 +200,12 @@ export class ConnectionService {
       account.id,
     );
     const id = existing?.id ?? newId('con');
-    const baseMeta = { ...(existing ? this.meta(existing) : {}), ...(account.meta ?? {}) };
+    const baseMeta = existing ? this.meta(existing) : {};
+    if (def.key === 'instagram') {
+      delete baseMeta.authMode;
+      delete baseMeta.facebookPageId;
+    }
+    Object.assign(baseMeta, account.meta ?? {});
     const label = `${def.name} · ${account.name}`;
     if (existing) {
       this.db.run(

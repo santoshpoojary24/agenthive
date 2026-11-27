@@ -22,6 +22,11 @@ type Handler = (req: Recorded, res: Out) => boolean | void;
 
 export const IG_ACCOUNT_ID = '17841400000000001';
 export const IG_TOKEN = 'IGAA_valid_token_for_tests';
+export const IG_FB_USER_TOKEN = 'EAAQ_fb_user_test_token';
+export const IG_FB_PAGE_TOKEN = 'EAAQ_fb_page_test_token';
+export const IG_FB_PAGE_ID = '123456789012345';
+export const IG_FB_ACCOUNT_ID = '17841400000000002';
+export const IG_FB_OTHER_PAGE_ID = '123456789012346';
 export const WA_PHONE_ID = '109283746500001';
 export const WA_WABA_ID = '208374650000002';
 export const WA_TOKEN = 'EAAG_whatsapp_token_for_tests';
@@ -53,6 +58,8 @@ export class FakeWorld {
   videoMode: 'ok' | 'quota' | 'denied' | 'novideo' | 'uri' = 'ok';
   /** WhatsApp Cloud API: whether our app is subscribed to the business account. */
   waSubscribed = false;
+  igFacebookLoginSubscribed = false;
+  igFacebookMultiplePages = false;
   gmailMessages: any[] = [];
   /** YouTube: what was uploaded, and what the fake channel looks like. */
   youtubeUploads: { meta: any; bytes: number; contentType: string }[] = [];
@@ -128,6 +135,8 @@ export class FakeWorld {
     this.igIdsOnly = false;
     this.igFailConversations = null;
     this.waSubscribed = false;
+    this.igFacebookLoginSubscribed = false;
+    this.igFacebookMultiplePages = false;
     this.gmailMessages = [];
     this.googleIdentity = { sub: 'google-sub-1', email: 'boss@acme.test', name: 'Boss Person', picture: 'https://example.com/p.png', email_verified: true };
     this.videoRequests = [];
@@ -270,6 +279,60 @@ export class FakeWorld {
         return;
       }
       case 'fb': {
+        if (this.bearer(r) === IG_FB_USER_TOKEN) {
+          if (p === '/me/accounts' && r.method === 'GET') {
+            const data = [{
+              id: IG_FB_PAGE_ID,
+              name: 'Acme Instagram Page',
+              access_token: IG_FB_PAGE_TOKEN,
+              instagram_business_account: { id: IG_FB_ACCOUNT_ID, username: 'acme_facebook_candles' },
+            }];
+            if (this.igFacebookMultiplePages) data.push({
+              id: IG_FB_OTHER_PAGE_ID,
+              name: 'Another Instagram Page',
+              access_token: 'EAAQ_other_page_token',
+              instagram_business_account: { id: '17841400000000003', username: 'another_instagram' },
+            });
+            return out.json(200, {
+              data,
+            });
+          }
+          return out.json(401, { error: { message: 'Invalid OAuth access token.', type: 'OAuthException', code: 190 } });
+        }
+        if (this.bearer(r) === IG_FB_PAGE_TOKEN) {
+          if (p === `/${IG_FB_ACCOUNT_ID}` && r.method === 'GET') {
+            return out.json(200, { id: IG_FB_ACCOUNT_ID, username: 'acme_facebook_candles', name: 'Acme Facebook Candles', account_type: 'BUSINESS' });
+          }
+          if (p === `/${IG_FB_PAGE_ID}/conversations` && r.method === 'GET') {
+            const sorted = [...this.igConversations].map((c) => ({ id: c.id, updated_time: c.messages[0]?.created_time ?? new Date(0).toISOString() }));
+            return out.json(200, { data: sorted.sort((a, b) => b.updated_time.localeCompare(a.updated_time)) });
+          }
+          if (p === `/${IG_FB_ACCOUNT_ID}/subscribed_apps` && r.method === 'GET') {
+            return out.json(200, { data: this.igFacebookLoginSubscribed ? [{ id: 'app1', subscribed_fields: ['messages'] }] : [] });
+          }
+          if (p === `/${IG_FB_ACCOUNT_ID}/subscribed_apps` && r.method === 'POST') {
+            this.igFacebookLoginSubscribed = true;
+            return out.json(200, { success: true });
+          }
+          const convMatch = /^\/(conv_[\w-]+)$/.exec(p);
+          if (convMatch && r.method === 'GET') {
+            const conv = this.igConversations.find((c) => c.id === convMatch[1]);
+            if (!conv) return out.json(400, { error: { message: 'Unsupported get request.', code: 100 } });
+            const limit = Number(/messages\.limit\((\d+)\)/.exec(r.query.fields ?? '')?.[1] ?? 25);
+            return out.json(200, { id: conv.id, messages: { data: conv.messages.slice(0, limit) } });
+          }
+          const msgMatch = /^\/(m_[\w.-]+)$/.exec(p);
+          if (msgMatch && r.method === 'GET') {
+            const message = this.igConversations.flatMap((c) => c.messages).find((m) => m.id === msgMatch[1]);
+            return message ? out.json(200, message) : out.json(400, { error: { message: 'Unsupported get request.', code: 100 } });
+          }
+          if (p.endsWith('/messages') && r.method === 'POST') {
+            if (this.igFailSend) return out.json(400, { error: { message: this.igFailSend.message, code: this.igFailSend.code, type: 'OAuthException' } });
+            return out.json(200, { recipient_id: r.body?.recipient?.id, message_id: `mid.fake${++this.mid}` });
+          }
+          if (p.endsWith('/subscribed_apps')) return out.json(200, { success: true });
+          return;
+        }
         if (this.bearer(r) !== WA_TOKEN) return out.json(401, { error: { message: 'Invalid OAuth access token.', type: 'OAuthException', code: 190 } });
         if (p === `/${WA_PHONE_ID}` && r.method === 'GET') return out.json(200, { display_phone_number: '+91 98765 43210', verified_name: 'Acme Candles', quality_rating: 'GREEN', id: WA_PHONE_ID });
         if (p === `/${WA_WABA_ID}/subscribed_apps` && r.method === 'GET') return out.json(200, { data: this.waSubscribed ? [{ whatsapp_business_api_data: { id: 'app1', name: 'AgentHive test' } }] : [] });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { createHarness, metaSignature, type Harness, type Client } from '../helpers/harness.ts';
-import { IG_ACCOUNT_ID, IG_TOKEN } from '../fakes/world.ts';
+import { IG_ACCOUNT_ID, IG_FB_ACCOUNT_ID, IG_FB_OTHER_PAGE_ID, IG_FB_PAGE_ID, IG_FB_PAGE_TOKEN, IG_FB_USER_TOKEN, IG_TOKEN } from '../fakes/world.ts';
 import { messagesToEvents } from '../../server/connectors/instagram.ts';
 
 let h: Harness;
@@ -151,6 +151,54 @@ describe('Instagram without any webhook: AgentHive fetches the messages itself',
     assert.match(r.body.steps.find((s: any) => s.key === 'delivery').detail, /checks Instagram|webhook/i);
   });
 
+  it('connects an EAA Facebook User token through its linked Page and handles Instagram webhooks', async () => {
+    h.world.igFacebookMultiplePages = true;
+    const ambiguous = await c.post(w('/apps/instagram/token'), { fields: { accessToken: IG_FB_USER_TOKEN } });
+    h.world.igFacebookMultiplePages = false;
+    assert.equal(ambiguous.status, 400);
+    assert.match(ambiguous.body.error.message, new RegExp(IG_FB_OTHER_PAGE_ID));
+
+    const connected = await c.post(w('/apps/instagram/token'), { fields: { accessToken: IG_FB_USER_TOKEN, pageId: IG_FB_PAGE_ID } });
+    assert.equal(connected.status, 201, JSON.stringify(connected.body));
+    const fbConnectionId = connected.body.connection.id as string;
+    assert.equal(connected.body.connection.accountName, '@acme_facebook_candles');
+    assert.equal(connected.body.connection.meta.facebookPageId, IG_FB_PAGE_ID);
+
+    const row = h.svc.connections.rowById(fbConnectionId)!;
+    const credentials = h.svc.connections.credentials(row);
+    assert.equal(credentials.accessToken, IG_FB_PAGE_TOKEN);
+    assert.notEqual(credentials.accessToken, IG_FB_USER_TOKEN);
+    assert.ok(!JSON.stringify(connected.body).includes(IG_FB_PAGE_TOKEN));
+    assert.ok(h.world.igFacebookLoginSubscribed);
+
+    h.world.igMessage('conv_facebook_login', { id: 'IGSID_FB', username: 'facebook_login_customer' }, 'Hello from the Facebook Login route', new Date(Date.now() + 1000));
+    assert.equal(await h.svc.scheduler.pollOne(fbConnectionId), 1);
+    assert.ok(h.world.to('fb', `/${IG_FB_PAGE_ID}/conversations`).length > 0);
+
+    const payload = {
+      object: 'instagram',
+      entry: [{
+        id: IG_FB_ACCOUNT_ID,
+        messaging: [{
+          sender: { id: 'IGSID_PAGE_WEBHOOK' },
+          recipient: { id: IG_FB_ACCOUNT_ID },
+          timestamp: Date.now(),
+          message: { mid: 'mid.facebook.login.webhook', text: 'Hello by Instagram webhook' },
+        }],
+      }],
+    };
+    const raw = JSON.stringify(payload);
+    const webhook = await c.raw('POST', '/webhooks/instagram', raw, {
+      'content-type': 'application/json',
+      'x-hub-signature-256': metaSignature(raw),
+    });
+    assert.equal(webhook.status, 200);
+    assert.ok((await c.get(w('/inbox'))).body.conversations.some((conv: any) => conv.contactExternalId === 'IGSID_PAGE_WEBHOOK'));
+
+    await h.svc.connections.runAction(fbConnectionId, 'send_dm', { recipient_id: 'IGSID_FB', text: 'Reply using the Page token' });
+    assert.ok(h.world.to('fb', `/${IG_FB_ACCOUNT_ID}/messages`).some((request) => request.method === 'POST' && request.headers.authorization === `Bearer ${IG_FB_PAGE_TOKEN}`));
+  });
+
   it('connection check says exactly what to fix when messaging permission is missing', async () => {
     h.world.igFailConversations = { code: 10, status: 400, message: '(#10) Application does not have permission for this action' };
     const r = await c.post(w(`/apps/${connectionId}/check`));
@@ -161,13 +209,13 @@ describe('Instagram without any webhook: AgentHive fetches the messages itself',
     h.world.igFailConversations = null;
   });
 
-  it('rejects an email or a Facebook token pasted as the access token, with a useful hint', async () => {
+  it('rejects an email or invalid Facebook token pasted as the access token', async () => {
     const email = await c.post(w('/apps/instagram/token'), { fields: { accessToken: 'me@example.com' } });
     assert.equal(email.status, 400);
     assert.match(email.body.error.message, /not look like an access token|email/i);
-    const fb = await c.post(w('/apps/instagram/token'), { fields: { accessToken: 'EAAGm0PX4ZCpsBA' } });
+    const fb = await c.post(w('/apps/instagram/token'), { fields: { accessToken: 'EAAQ_invalid_user_token' } });
     assert.equal(fb.status, 400);
-    assert.match(fb.body.error.message, /Facebook token/i);
+    assert.match(fb.body.error.message, /rejected those credentials/i);
   });
 });
 

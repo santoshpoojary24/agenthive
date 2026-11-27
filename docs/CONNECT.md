@@ -59,7 +59,19 @@ What to do instead:
 8. Press **Test the connection**. You should see ticks. Then press **Turn on automatic replies** in the same window.
 9. Send a DM to your account from another Instagram profile. The conversation appears in the **Inbox** within seconds and the AI employee answers.
 
-Tokens last 60 days and AgentHive renews them by itself.
+Instagram Login tokens last 60 days and AgentHive renews them by itself.
+
+### Connect with an EAA Facebook User token
+
+Use this route if Meta gave you an `EAA…` token from Facebook Login / Instagram Messaging instead of an `IGAA…` Instagram Login token.
+
+1. The Instagram account must be Professional and linked to a Facebook Page.
+2. Generate a Facebook **User** access token with access to that Page and the `instagram_basic`, `instagram_manage_messages`, `pages_manage_metadata`, and `pages_show_list` permissions.
+3. In **Apps → Instagram → Connect**, paste the EAA token. AgentHive finds the linked Instagram account and uses its Page access token. If more than one linked Page is available, enter the desired Page ID in the optional field.
+4. For instant delivery, configure Meta Webhooks for the **Instagram** object, subscribe to `messages` and `messaging_postbacks`, and set the callback to `https://your-domain/webhooks/instagram`. Copy the verify token from **Settings → Server** and add your Meta app secret in the connect form or server settings. Polling still works if you do not configure webhooks.
+5. Press **Test the connection**, then send a message to the business Instagram account and confirm it appears in the Inbox.
+
+The EAA route requires a Facebook Page linked to the Instagram Professional account. The IGAA Instagram Login route above does not require that Page.
 
 ### While your Meta app is in development mode
 
@@ -96,7 +108,7 @@ This is a temporary safety flag on the Facebook account, usually triggered by a 
 
 | What you see | What to do |
 |---|---|
-| "That does not look like an Instagram token" | Copy the token again from *Generate token*. It is one long line starting with `IGAA`. An email, a password, or a token starting with `EAA` will not work. |
+| "That does not look like an Instagram token" | Use an `IGAA` token from Instagram Login, or an `EAA` Facebook User token with the linked-Page permissions and setup described above. An email or password is never a token. |
 | Test says the account type is wrong | Switch to a Professional account (see above). |
 | Test says permission to read messages is missing | When you generate the token allow *Manage messages*. In Instagram: *Settings → Messages and story replies → Message controls* → allow access to messages for connected tools. |
 | Connected but no replies | Check that the **Instagram auto-reply** automation is on and your AI employee has Instagram under *Apps and freedom*. In development mode only accounts with a role on the app can message you. |
