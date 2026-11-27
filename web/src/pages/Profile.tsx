@@ -1,20 +1,29 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Download, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
-import { useSession } from '../../lib/session';
-import { usePrefs } from '../../lib/prefs';
-import { api, errorText } from '../../lib/api';
-import { applyConsentToBrowser, downloadJsonFile } from '../../lib/consent';
-import { useAction } from '../../lib/query';
+import { useSession } from '../lib/session';
+import { usePrefs } from '../lib/prefs';
+import { api, errorText } from '../lib/api';
+import { applyConsentToBrowser, downloadJsonFile } from '../lib/consent';
+import { useAction } from '../lib/query';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, Field, Input, Notice, Segmented } from '../../ui/kit';
-import { Modal } from '../../ui/overlay';
-import { useToast } from '../../ui/toast';
-import { Card } from './shared';
-import { PhoneAlertsCard } from './PhoneAlertsCard';
-import { ActivityCard, DevicesCard, TwoFactorCard } from './SecurityCards';
+import { Button, Field, Input, Notice, Page, PageHeader, Segmented } from '../ui/kit';
+import { Modal } from '../ui/overlay';
+import { useToast } from '../ui/toast';
+import { Card } from './settings/shared';
+import { PhoneAlertsCard } from './settings/PhoneAlertsCard';
+import { ActivityCard, DevicesCard, TwoFactorCard } from './settings/SecurityCards';
 
-export function AccountTab() {
+export default function Profile() {
+  return (
+    <Page narrow>
+      <PageHeader title="Profile" subtitle="Manage your personal information, preferences, security, and account data." />
+      <ProfileContent />
+    </Page>
+  );
+}
+
+function ProfileContent() {
   const { user, refresh, logout, setMe } = useSession();
   const prefs = usePrefs();
   const qc = useQueryClient();

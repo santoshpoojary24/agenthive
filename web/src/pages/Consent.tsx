@@ -567,7 +567,7 @@ export function PrivacyPage() {
             Whether you are in <strong className="text-ink">India (DPDP Act 2023)</strong>, the <strong className="text-ink">EU/UK (GDPR / UK GDPR)</strong>, or the <strong className="text-ink">United States (CCPA/CPRA &amp; state privacy laws)</strong>, you may:
           </p>
           <ul className="list-disc space-y-1.5 pl-5">
-            <li><strong className="text-ink">Download or Permanently Delete Your Data:</strong> Visit <strong className="text-ink">Settings → Account</strong> inside your workspace or request erasure in the{' '}
+            <li><strong className="text-ink">Download or Permanently Delete Your Data:</strong> Visit your <strong className="text-ink">Profile</strong> page inside your workspace or request erasure in the{' '}
               <Link to="/consent" className="font-medium text-brand hover:underline">Consent &amp; Privacy Rights Center</Link>.</li>
             <li><strong className="text-ink">Manage or Withdraw Consent / US Opt-Out:</strong> Adjust granular preferences or reject non-essential storage anytime in{' '}
               <Link to="/cookies" className="font-medium text-brand hover:underline">Cookies &amp; Opt-Out Choices</Link>. Browser <strong className="text-ink">Global Privacy Control (GPC)</strong> signals are honored automatically.</li>

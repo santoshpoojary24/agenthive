@@ -229,7 +229,7 @@ function RailBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
           {!collapsed && 'Settings'}
         </NavLink>
         <NavLink
-          to={to('settings/account')}
+          to={to('profile')}
           onClick={onNavigate}
           title="Profile"
           aria-label="Profile"

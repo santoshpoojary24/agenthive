@@ -26,7 +26,7 @@ export default function Approvals() {
       {phone.data && !phone.data.link && phone.data.bots.length > 0 && (
         <Notice tone="info" title="Not at your desk?" className="mb-4">
           Get these requests on your phone and approve with one tap.{' '}
-          <Link className="underline" to={to('settings/account#phone')}>
+          <Link className="underline" to={to('profile#phone')}>
             Set it up
           </Link>
         </Notice>

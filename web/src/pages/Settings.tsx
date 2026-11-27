@@ -1,4 +1,4 @@
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSession, useWs } from '../lib/session';
 import { Page, PageHeader, Tabs } from '../ui/kit';
 import { WorkspaceTab } from './settings/WorkspaceTab';
@@ -7,12 +7,12 @@ import { FeaturesTab } from './settings/FeaturesTab';
 import { BudgetTab } from './settings/BudgetTab';
 import { TeamTab } from './settings/TeamTab';
 import { PlatformTab } from './settings/PlatformTab';
-import { AccountTab } from './settings/AccountTab';
 
-type TabKey = 'workspace' | 'features' | 'ai' | 'budget' | 'team' | 'platform' | 'account';
+type TabKey = 'workspace' | 'features' | 'ai' | 'budget' | 'team' | 'platform';
 
 export default function Settings() {
   const { tab } = useParams();
+  const { hash } = useLocation();
   const nav = useNavigate();
   const { user } = useSession();
   const { to, ws } = useWs();
@@ -23,8 +23,8 @@ export default function Settings() {
     { value: 'budget', label: 'Budget' },
     { value: 'team', label: 'People' },
     ...(user?.isPlatformAdmin ? [{ value: 'platform' as const, label: 'Server' }] : []),
-    { value: 'account', label: 'Your account' },
   ];
+  if (tab === 'account') return <Navigate to={`${to('profile')}${hash}`} replace />;
   const current = tabs.find((t) => t.value === tab);
   if (!current) return <Navigate to={to('settings/workspace')} replace />;
   return (
@@ -40,7 +40,6 @@ export default function Settings() {
         {current.value === 'budget' && <BudgetTab />}
         {current.value === 'team' && <TeamTab />}
         {current.value === 'platform' && <PlatformTab />}
-        {current.value === 'account' && <AccountTab />}
       </div>
     </Page>
   );

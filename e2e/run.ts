@@ -582,8 +582,16 @@ await step('settings: the server tab shows live Instagram webhook health for the
   await snap('54-settings-server');
 });
 
-await step('account: dark theme applies instantly and survives a reload; signing out and in works', async () => {
+await step('profile is a standalone page outside Settings', async () => {
+  await page.goto(`${base}/settings/workspace`);
+  assert.equal(await page.getByRole('tab', { name: 'Your account' }).count(), 0);
   await page.goto(`${base}/settings/account`);
+  await page.waitForURL(/\/profile$/);
+  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
+});
+
+await step('account: dark theme applies instantly and survives a reload; signing out and in works', async () => {
+  await page.goto(`${base}/profile`);
   await page.getByRole('radio', { name: 'Dark' }).click().catch(async () => page.getByText('Dark', { exact: true }).click());
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await snap('55-dark-account');
@@ -591,7 +599,7 @@ await step('account: dark theme applies instantly and survives a reload; signing
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
   await page.goto(base);
   await snap('56-dark-home');
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.waitForURL(/login/);
   await page.getByLabel('Email').fill('asha@acme.test');
@@ -1135,7 +1143,7 @@ await step('Approve from your phone: the owner links Telegram, gets an alert, an
   await phone.close();
 
   // Unlinking
-  await page.goto(`${base}/settings/account#phone`);
+  await page.goto(`${base}/profile#phone`);
   await page.getByRole('button', { name: 'Unlink', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Unlink' }).click();
   await page.getByRole('button', { name: 'Link my phone' }).waitFor();
@@ -1330,7 +1338,7 @@ async function signInOnAnotherDevice() {
 }
 
 await step('Security: two-step sign-in is turned on with a real authenticator code, and recovery codes are shown once', async () => {
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   await page.getByRole('heading', { name: 'Two-step sign-in' }).waitFor();
   await page.getByText(/Not turned on/).waitFor();
   await page.getByRole('button', { name: 'Turn on two-step sign-in' }).click();
@@ -1399,12 +1407,12 @@ await step('Security: a recovery code gets in once, and only once', async () => 
   await again.getByRole('button', { name: 'Sign in', exact: true }).click();
   await again.getByRole('alert').waitFor();
   assert.ok(!/\/w\//.test(again.url()), 'the same recovery code is refused the second time');
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   await page.getByText(/9 recovery codes left/).waitFor();
 });
 
 await step('Security: every signed-in device is listed, one can be signed out, then all the others', async () => {
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   const card = page.locator('#devices');
   await card.getByText('This device').waitFor();
   const rows = card.locator('li');
@@ -1421,7 +1429,7 @@ await step('Security: every signed-in device is listed, one can be signed out, t
   // the devices that were signed out are asked to sign in again
   for (const ctx of otherDevices) {
     for (const p of ctx.pages()) {
-      await p.goto('/settings/account');
+      await p.goto('/profile');
       await p.waitForURL(/\/login/);
     }
   }
@@ -1431,7 +1439,7 @@ await step('Security: every signed-in device is listed, one can be signed out, t
 });
 
 await step('Security: recent activity lists sign-ins and the wrong code, in plain words', async () => {
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   const act = page.locator('#activity');
   await act.getByText('Wrong two-step code entered').first().waitFor();
   await act.getByText('Signed in').first().waitFor();
@@ -1442,7 +1450,7 @@ await step('Security: recent activity lists sign-ins and the wrong code, in plai
 });
 
 await step('Security: turning two-step sign-in off needs the password and a code, then it is off', async () => {
-  await page.goto(`${base}/settings/account`);
+  await page.goto(`${base}/profile`);
   await page.getByRole('button', { name: 'Turn off', exact: true }).click();
   await page.getByLabel('Your password').fill('a-very-good-password');
   freshCodeWindow();
@@ -1822,7 +1830,7 @@ for (const theme of ['light', 'dark'] as const) {
       await p.getByLabel('Password').fill('a-very-good-password');
       await p.getByRole('button', { name: /Sign in|Log in/ }).click();
       await p.waitForURL(/\/w\//);
-      const routes = ['', '/inbox', '/team', '/calls', '/approvals', '/knowledge', '/apps', '/assistant', '/automations', '/activity', '/people', '/bookings', '/knowledge?tab=gaps', '/knowledge?tab=lessons', '/settings/workspace', '/settings/features', '/settings/ai', '/settings/budget', '/settings/team', '/settings/platform', '/settings/account'];
+      const routes = ['', '/inbox', '/team', '/calls', '/approvals', '/knowledge', '/apps', '/assistant', '/automations', '/activity', '/people', '/bookings', '/knowledge?tab=gaps', '/knowledge?tab=lessons', '/settings/workspace', '/settings/features', '/settings/ai', '/settings/budget', '/settings/team', '/settings/platform', '/profile'];
       const wide: string[] = [];
       for (const r of routes) {
         await p.goto(`${base}${r}`);
@@ -1838,7 +1846,7 @@ for (const theme of ['light', 'dark'] as const) {
         await p.screenshot({ path: `${process.cwd()}/e2e/shots/m-${theme}-${(r || 'home').replace(/\W+/g, '-').replace(/^-/, '')}.png` });
       }
       // the two-step setup screen (QR code, key, code box) on a phone
-      await p.goto(`${base}/settings/account`);
+      await p.goto(`${base}/profile`);
       await p.getByRole('button', { name: 'Turn on two-step sign-in' }).click();
       await p.getByLabel('Your password').fill('a-very-good-password');
       await p.getByRole('button', { name: 'Continue' }).click();
@@ -1938,7 +1946,7 @@ await step('privacy & consent gating: rejecting non-essential cookies blocks loc
     await gp.getByTestId('consent-banner').waitFor({ state: 'hidden' });
 
     // Even toggling Dark theme & switching currency does NOT persist optional keys to localStorage while rejected
-    await gp.goto(`${tmpBase}/settings/account`);
+    await gp.goto(`${tmpBase}/profile`);
     await gp.getByRole('radio', { name: 'Dark' }).click().catch(async () => gp.getByText('Dark', { exact: true }).click());
     await gp.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     const storedAfterReject = await gp.evaluate(() => Object.keys(localStorage).filter((k) => /^(ah\.|agenthive\.|agenthive:)/.test(k)));
@@ -1952,8 +1960,8 @@ await step('privacy & consent gating: rejecting non-essential cookies blocks loc
     await gp.getByRole('heading', { name: 'Cookies & Local Storage Policy' }).waitFor();
     assert.deepEqual(thirdPartyFontUrls, [], 'fonts must be strictly self-hosted');
 
-    // BONUS 5: Download my data & Delete my account from Settings -> Account
-    await gp.goto(`${tmpBase}/settings/account`);
+    // BONUS 5: Download my data & Delete my account from the Profile page
+    await gp.goto(`${tmpBase}/profile`);
     const [exportDl] = await Promise.all([
       gp.waitForEvent('download'),
       gp.getByTestId('account-download-data').click(),

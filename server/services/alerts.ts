@@ -120,7 +120,7 @@ export class AlertService {
     if (!chatId) return true;
     if (!this.attempts.take(`${conn.id}:${chatId}`)) return true;
     if (!isLive(code)) {
-      await this.send(conn.id, chatId, 'That code has expired or was already used. Make a new one in AgentHive (Settings → Account → Approve from your phone).').catch(() => undefined);
+      await this.send(conn.id, chatId, 'That code has expired or was already used. Make a new one from your Profile page in AgentHive (Approve from your phone).').catch(() => undefined);
       return true;
     }
     const member = this.db.get<{ role: string; name: string }>('SELECT m.role, u.name FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ?', code.workspace_id, code.user_id);
@@ -137,7 +137,7 @@ export class AlertService {
     });
     const business = this.db.get<{ name: string }>('SELECT name FROM workspaces WHERE id = ?', code.workspace_id)?.name ?? 'your business';
     this.audit.log({ workspaceId: code.workspace_id, actor: { type: 'user', id: code.user_id, name: member.name }, action: 'phone_alerts.linked', detail: { chat: chatName } });
-    this.notifications.create({ workspaceId: code.workspace_id, userId: code.user_id, kind: 'security', title: 'A phone was linked for approvals', body: `${chatName ?? 'A Telegram chat'} will now get approval requests. If that was not you, unlink it in Settings → Account.`, link: '/settings/account' });
+    this.notifications.create({ workspaceId: code.workspace_id, userId: code.user_id, kind: 'security', title: 'A phone was linked for approvals', body: `${chatName ?? 'A Telegram chat'} will now get approval requests. If that was not you, unlink it on your Profile page.`, link: '/profile' });
     await this.send(conn.id, chatId, `Linked. ${member.name}, you will now get a message here when your AI team at ${business} needs your OK. You can unlink any time in AgentHive.`).catch(() => undefined);
     return true;
   }
