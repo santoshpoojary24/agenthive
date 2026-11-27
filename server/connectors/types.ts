@@ -81,6 +81,8 @@ export interface TokenField {
   placeholder?: string;
   secret?: boolean;
   optional?: boolean;
+  /** Keep visible in the main Connect form instead of hiding inside "More options". */
+  prominent?: boolean;
   help?: string;
 }
 

@@ -220,4 +220,28 @@ describe('WhatsApp: when messages are refused, the Inbox says why', () => {
     assert.match(events[0]!.detail ?? '', /not connected here/);
     assert.equal(events[0]!.ok, false);
   });
+
+  it('keeps WhatsApp Business Account ID visible upfront and auto-subscribes when only Meta 1P DevX app is listed', async () => {
+    const appsRes = await c.get(w('/apps'));
+    const waDef = appsRes.body.catalog.find((a: any) => a.key === 'whatsapp');
+    const wabaField = waDef.connect.token.fields.find((f: any) => f.key === 'wabaId');
+    assert.equal(wabaField.prominent, true);
+
+    h.svc.settings.set('meta.app_id', '1150725930657514');
+    // Simulate Meta having only WA DevX Webhook Events 1P App (2202427980234937) and prior connect rate-limited
+    h.world.waSubscribedApps = [{ id: '2202427980234937', name: 'WA DevX Webhook Events 1P App' }];
+    const conn = await c.post(w('/apps/whatsapp/token'), { fields: { phoneNumberId: WA_PHONE_ID, accessToken: WA_TOKEN, wabaId: WA_WABA_ID } });
+    assert.equal(conn.status, 201, JSON.stringify(conn.body));
+    const cid = conn.body.connection.id;
+    // Reset wabaSubscribed and remove our app to prove diagnose heals it cleanly
+    h.world.waSubscribedApps = [{ id: '2202427980234937', name: 'WA DevX Webhook Events 1P App' }];
+    h.svc.connections.setMeta(cid, { wabaSubscribed: false });
+
+    const check = await c.post(w(`/apps/${cid}/check`));
+    assert.equal(check.status, 200);
+    const by = Object.fromEntries(check.body.steps.map((s: any) => [s.key, s]));
+    assert.equal(by.subscription.status, 'ok');
+    assert.ok(h.world.waSubscribedApps.some((a) => a.id === '1150725930657514'));
+    assert.equal(JSON.parse(h.svc.connections.rowById(cid)!.meta_json).wabaSubscribed, true);
+  });
 });

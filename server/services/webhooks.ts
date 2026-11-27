@@ -170,8 +170,8 @@ export class WebhookService {
     for (const t of targets) {
       for (const echo of t.echoes) this.inbox.recordEcho(t.conn, echo);
       processed += await this.deliver(t.conn, t.events);
-      // Remember that Meta is pushing to us, so the polling fallback can stay quiet.
-      if (provider === 'instagram') this.connections.setMeta(t.conn.id, { lastWebhookAt: Date.now() });
+      // Remember that Meta is pushing to us, so the polling fallback stays quiet and any prior poll error clears.
+      if (provider === 'instagram') this.connections.setMeta(t.conn.id, { lastWebhookAt: Date.now(), pollError: null });
     }
     const noteUnmatched = unmatched && !targets.length ? `Meta delivered a message for ${[...accountIds].join(', ') || 'an account'} which is not connected here. Connect the account (or check the phone number ID) on the Apps page.` : '';
     this.record(provider, 'delivery', !noteUnmatched, targets[0]?.conn.workspace_id ?? null, noteUnmatched || `${processed} event(s) processed${unmatched ? `, ${unmatched} for accounts not connected here` : ''}`);

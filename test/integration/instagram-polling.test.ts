@@ -131,13 +131,29 @@ describe('Instagram without any webhook: AgentHive fetches the messages itself',
     assert.equal((await c.get(w(`/inbox/${convs[0].id}`))).body.messages.filter((m: any) => m.direction === 'in').length, 1);
   });
 
-  it('backs off quietly when Instagram rate-limits, and reports the problem', async () => {
+  it('backs off quietly when Instagram rate-limits, doubles cooldown on repeat hits, and clears on webhook delivery', async () => {
     h.world.igFailConversations = { code: 4, status: 429, message: 'Application request limit reached' };
     await pollNow();
-    const meta = JSON.parse(h.svc.connections.rowById(connectionId)!.meta_json as string);
-    assert.match(String(meta.pollError ?? ''), /limit|slow|busy|too many/i);
-    const cur = JSON.parse(meta.pollCursor);
-    assert.ok(cur.backoffUntil > Date.now(), 'waits before asking again');
+    const meta1 = JSON.parse(h.svc.connections.rowById(connectionId)!.meta_json as string);
+    assert.match(String(meta1.pollError ?? ''), /limit|slow|busy|too many/i);
+    const cur1 = JSON.parse(meta1.pollCursor);
+    assert.equal(cur1.rateLimitHits, 1);
+    assert.ok(cur1.backoffUntil > Date.now() + 14 * 60_000, 'first rate limit waits ~15m');
+
+    await pollNow();
+    const meta2 = JSON.parse(h.svc.connections.rowById(connectionId)!.meta_json as string);
+    const cur2 = JSON.parse(meta2.pollCursor);
+    assert.equal(cur2.rateLimitHits, 2);
+    assert.ok(cur2.backoffUntil > Date.now() + 29 * 60_000, 'second consecutive rate limit doubles to ~30m');
+
+    const raw = JSON.stringify({
+      object: 'instagram',
+      entry: [{ id: IG_ACCOUNT_ID, messaging: [{ sender: { id: 'IGSID_RL' }, recipient: { id: IG_ACCOUNT_ID }, timestamp: Date.now(), message: { mid: 'mid.rl.clear', text: 'Webhook clears error' } }] }],
+    });
+    const wh = await c.raw('POST', '/webhooks/instagram', raw, { 'content-type': 'application/json', 'x-hub-signature-256': metaSignature(raw) });
+    assert.equal(wh.status, 200);
+    const meta3 = JSON.parse(h.svc.connections.rowById(connectionId)!.meta_json as string);
+    assert.equal(meta3.pollError, null);
     h.world.igFailConversations = null;
   });
 

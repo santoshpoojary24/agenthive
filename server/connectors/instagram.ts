@@ -317,12 +317,17 @@ export function parseInstagramWebhook(body: any): ParsedInstagramEntry[] {
 
 /** Webhook deliveries newer than this mean Meta is pushing to us, so polling stays quiet. */
 export const WEBHOOK_ALIVE_MS = 10 * 60_000;
-const ACTIVE_EVERY_MS = 10_000;
-const IDLE_EVERY_MS = 45_000;
-const IDLE_AFTER_MS = 10 * 60_000;
-const RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
+const ACTIVE_EVERY_MS = 30_000;
+const IDLE_EVERY_MS = 3 * 60_000;
+const WEBHOOK_FALLBACK_EVERY_MS = 10 * 60_000;
+const IDLE_AFTER_MS = 5 * 60_000;
+const RATE_LIMIT_BASE_MS = 15 * 60_000;
+const RATE_LIMIT_MAX_MS = 60 * 60_000;
 const MAX_CONVERSATIONS = 25;
 const MESSAGES_PER_CONVERSATION = 6;
+
+/** Exponential cooldown (15m -> 30m -> 60m) so Meta's 1-hour app rate window can recover cleanly. */
+export const rateLimitBackoffMs = (hits: number): number => Math.min(RATE_LIMIT_MAX_MS, RATE_LIMIT_BASE_MS * 2 ** Math.max(0, hits - 1));
 
 interface PollCursor {
   /** Newest message time (ms since epoch) already handled. Nothing at or before this is delivered again. */
@@ -330,13 +335,22 @@ interface PollCursor {
   lastCall: number;
   lastActivity: number;
   backoffUntil?: number;
+  rateLimitHits?: number;
 }
 
 function readCursor(raw: string | undefined): PollCursor | null {
   if (!raw) return null;
   try {
     const c = JSON.parse(raw);
-    if (typeof c?.since === 'number' && Number.isFinite(c.since)) return { since: c.since, lastCall: Number(c.lastCall) || 0, lastActivity: Number(c.lastActivity) || 0, backoffUntil: Number(c.backoffUntil) || undefined };
+    if (typeof c?.since === 'number' && Number.isFinite(c.since)) {
+      return {
+        since: c.since,
+        lastCall: Number(c.lastCall) || 0,
+        lastActivity: Number(c.lastActivity) || 0,
+        backoffUntil: Number(c.backoffUntil) || undefined,
+        rateLimitHits: Number(c.rateLimitHits) || undefined,
+      };
+    }
   } catch {
     /* fall through */
   }
@@ -403,8 +417,10 @@ async function pollInstagram(ctx: ActionContext, cursorRaw: string | undefined):
   if (now - lastWebhookAt < WEBHOOK_ALIVE_MS) return { events: [], cursor: writeCursor({ ...cur, since: Math.max(cur.since, now - 1000), lastCall: now }) };
 
   if (cur.backoffUntil && now < cur.backoffUntil) return { events: [] };
+  const webhookConfirmed = Boolean(ctx.connection.meta.webhookSubscribed || lastWebhookAt > 0);
   const idle = now - cur.lastActivity > IDLE_AFTER_MS;
-  if (cursorRaw && now - cur.lastCall < (idle ? IDLE_EVERY_MS : ACTIVE_EVERY_MS)) return { events: [] };
+  const minInterval = webhookConfirmed && idle ? WEBHOOK_FALLBACK_EVERY_MS : idle ? IDLE_EVERY_MS : ACTIVE_EVERY_MS;
+  if (cursorRaw && now - cur.lastCall < minInterval) return { events: [] };
 
   try {
     const list = await graph<any>(ctx, instagramConversationsPath(ctx), { query: { platform: 'instagram', fields: 'id,updated_time', limit: MAX_CONVERSATIONS } });
@@ -423,7 +439,13 @@ async function pollInstagram(ctx: ActionContext, cursorRaw: string | undefined):
   } catch (e) {
     const message = (e as Error).message;
     ctx.saveMeta({ lastPollAt: new Date(now).toISOString(), pollError: message.slice(0, 300) });
-    if (e instanceof AppError && e.code === 'ig_rate_limited') return { events: [], cursor: writeCursor({ ...cur, lastCall: now, backoffUntil: now + RATE_LIMIT_BACKOFF_MS }) };
+    if (e instanceof AppError && e.code === 'ig_rate_limited') {
+      const rateLimitHits = (cur.rateLimitHits ?? 0) + 1;
+      return {
+        events: [],
+        cursor: writeCursor({ ...cur, lastCall: now, rateLimitHits, backoffUntil: now + rateLimitBackoffMs(rateLimitHits) }),
+      };
+    }
     throw e;
   }
 }
@@ -496,7 +518,9 @@ async function diagnoseInstagram(ctx: ActionContext): Promise<CheckStep[]> {
       key: 'delivery',
       title: 'How new messages arrive',
       status: 'ok',
-      detail: `AgentHive checks Instagram for new messages every ${Math.round(ACTIVE_EVERY_MS / 1000)}–${Math.round(IDLE_EVERY_MS / 1000)} seconds${lastPollAt ? ` (last check ${lastPollAt.replace('T', ' ').slice(0, 19)} UTC)` : ''}. No public address or webhook is needed.`,
+      detail: ctx.connection.meta.webhookSubscribed
+        ? `Meta webhooks are subscribed, and AgentHive checks Instagram as a backup every ${Math.round(WEBHOOK_FALLBACK_EVERY_MS / 60_000)} minutes when idle${lastPollAt ? ` (last check ${lastPollAt.replace('T', ' ').slice(0, 19)} UTC)` : ''}.`
+        : `AgentHive checks Instagram for new messages every ${Math.round(ACTIVE_EVERY_MS / 1000)}s–${Math.round(IDLE_EVERY_MS / 60_000)}m${lastPollAt ? ` (last check ${lastPollAt.replace('T', ' ').slice(0, 19)} UTC)` : ''}. No public address or webhook is needed.`,
     });
   }
   const pollError = String(ctx.connection.meta.pollError ?? '');

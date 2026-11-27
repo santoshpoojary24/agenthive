@@ -43,9 +43,13 @@ export function ConnectModal({ def, onClose, onConnected }: { def: AppDef; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { required, optional } = useMemo(() => {
+  const { main, required, optional } = useMemo(() => {
     const f = token?.fields ?? [];
-    return { required: f.filter((x) => !x.optional), optional: f.filter((x) => x.optional) };
+    return {
+      main: f.filter((x) => !x.optional || x.prominent),
+      required: f.filter((x) => !x.optional),
+      optional: f.filter((x) => x.optional && !x.prominent),
+    };
   }, [token]);
   const ready = required.every((f) => (values[f.key] ?? '').trim());
 
@@ -84,7 +88,7 @@ export function ConnectModal({ def, onClose, onConnected }: { def: AppDef; onClo
             placeholder={f.placeholder}
             onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
             className={f.secret ? 'pr-10' : undefined}
-            data-autofocus={f === required[0] ? '' : undefined}
+            data-autofocus={f === main[0] ? '' : undefined}
           />
           {f.secret && (
             <button type="button" onClick={() => setShown((s) => ({ ...s, [f.key]: !isShown }))} className="absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint hover:text-text" aria-label={isShown ? `Hide ${f.label}` : `Show ${f.label}`}>
@@ -160,7 +164,7 @@ export function ConnectModal({ def, onClose, onConnected }: { def: AppDef; onClo
               </div>
             )}
             <form id="connect-form" onSubmit={submit} className="space-y-4">
-              {required.map(renderField)}
+              {main.map(renderField)}
               {optional.length > 0 && (
                 <details className="group rounded-lg border border-line px-3 py-2">
                   <summary className="cursor-pointer select-none text-sm font-medium text-muted group-open:mb-3 hover:text-text">More options</summary>

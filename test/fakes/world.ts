@@ -60,6 +60,7 @@ export class FakeWorld {
   videoMode: 'ok' | 'quota' | 'denied' | 'novideo' | 'uri' = 'ok';
   /** WhatsApp Cloud API: whether our app is subscribed to the business account. */
   waSubscribed = false;
+  waSubscribedApps: { id: string; name: string }[] = [];
   igFacebookLoginSubscribed = false;
   igFacebookMultiplePages = false;
   gmailMessages: any[] = [];
@@ -138,6 +139,7 @@ export class FakeWorld {
     this.igIdsOnly = false;
     this.igFailConversations = null;
     this.waSubscribed = false;
+    this.waSubscribedApps = [];
     this.igFacebookLoginSubscribed = false;
     this.igFacebookMultiplePages = false;
     this.gmailMessages = [];
@@ -389,9 +391,15 @@ export class FakeWorld {
         }
         if (this.bearer(r) !== WA_TOKEN) return out.json(401, { error: { message: 'Invalid OAuth access token.', type: 'OAuthException', code: 190 } });
         if (p === `/${WA_PHONE_ID}` && r.method === 'GET') return out.json(200, { display_phone_number: '+91 98765 43210', verified_name: 'Acme Candles', quality_rating: 'GREEN', id: WA_PHONE_ID });
-        if (p === `/${WA_WABA_ID}/subscribed_apps` && r.method === 'GET') return out.json(200, { data: this.waSubscribed ? [{ whatsapp_business_api_data: { id: 'app1', name: 'AgentHive test' } }] : [] });
+        if (p === `/${WA_WABA_ID}/subscribed_apps` && r.method === 'GET') {
+          const apps = this.waSubscribedApps.length ? this.waSubscribedApps : this.waSubscribed ? [{ id: 'app1', name: 'AgentHive test' }] : [];
+          return out.json(200, { data: apps.map((a) => ({ whatsapp_business_api_data: a })) });
+        }
         if (p === `/${WA_WABA_ID}/subscribed_apps` && r.method === 'POST') {
           this.waSubscribed = true;
+          if (this.waSubscribedApps.length && !this.waSubscribedApps.some((a) => a.id === '1150725930657514')) {
+            this.waSubscribedApps.push({ id: '1150725930657514', name: 'AgentHive' });
+          }
           return out.json(200, { success: true });
         }
         if (p === `/${WA_PHONE_ID}/messages` && r.method === 'POST') return out.json(200, { messaging_product: 'whatsapp', messages: [{ id: `wamid.out${++this.mid}` }] });

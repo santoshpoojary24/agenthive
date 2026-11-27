@@ -7,7 +7,7 @@ import { isPrivateAddress, safeFetch, validateUrlShape } from '../../server/lib/
 import { redactDeep, redactString } from '../../server/lib/logger.ts';
 import { RateLimiter } from '../../server/lib/rate-limit.ts';
 import { chunkText } from '../../server/services/knowledge.ts';
-import { splitForInstagram, parseInstagramWebhook } from '../../server/connectors/instagram.ts';
+import { splitForInstagram, parseInstagramWebhook, rateLimitBackoffMs } from '../../server/connectors/instagram.ts';
 import { safeReturn } from '../../server/services/oauth.ts';
 import { validateParams, coerceParams, S } from '../../server/connectors/types.ts';
 
@@ -210,6 +210,12 @@ describe('connector helpers', () => {
     assert.match(parsed[0].events[1].text ?? '', /image/);
     assert.deepEqual(parseInstagramWebhook({ object: 'page', entry: [] }), []);
     assert.deepEqual(parseInstagramWebhook(null), []);
+  });
+  it('backs off Instagram polling exponentially on repeated rate limits up to 60 minutes', () => {
+    assert.equal(rateLimitBackoffMs(1), 15 * 60_000);
+    assert.equal(rateLimitBackoffMs(2), 30 * 60_000);
+    assert.equal(rateLimitBackoffMs(3), 60 * 60_000);
+    assert.equal(rateLimitBackoffMs(5), 60 * 60_000);
   });
   it('validates and coerces tool arguments', () => {
     const schema = S.object({ n: S.integer('n'), flag: S.boolean('f'), tags: S.array(S.string('t'), 'tags'), mode: S.enum(['a', 'b'], 'm') }, ['n']);

@@ -118,6 +118,7 @@ export interface ConnectorField {
   label: string;
   secret?: boolean;
   optional?: boolean;
+  prominent?: boolean;
   placeholder?: string;
   help?: string;
 }

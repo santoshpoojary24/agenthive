@@ -106,9 +106,18 @@ export function parseWhatsAppWebhook(body: any): ParsedWhatsAppEntry[] {
   return out;
 }
 
+const META_DEVX_1P_APP_ID = '2202427980234937';
+
 /** Subscribe our Meta app to this WhatsApp Business Account so Meta starts sending its messages here. */
 async function subscribeWaba(ctx: Pick<ActionContext, 'fetch' | 'endpoints' | 'credentials'>, wabaId: string): Promise<void> {
   await wa(ctx, `${wabaId}/subscribed_apps`, { method: 'POST' });
+}
+
+function isAppSubscribed(subs: any, ourAppId?: string): boolean {
+  const entries: any[] = Array.isArray(subs?.data) ? subs.data : [];
+  const ids = entries.map((e) => String(e?.whatsapp_business_api_data?.id ?? e?.id ?? '')).filter(Boolean);
+  if (ourAppId) return ids.includes(ourAppId);
+  return entries.some((e) => String(e?.whatsapp_business_api_data?.id ?? e?.id ?? '') !== META_DEVX_1P_APP_ID);
 }
 
 async function diagnoseWhatsApp(ctx: ActionContext): Promise<CheckStep[]> {
@@ -133,8 +142,19 @@ async function diagnoseWhatsApp(ctx: ActionContext): Promise<CheckStep[]> {
     });
   } else {
     try {
-      const subs = await wa<any>(ctx, `${waba}/subscribed_apps`);
-      const subscribed = Array.isArray(subs?.data) && subs.data.length > 0;
+      const ourAppId = ctx.settings.get('meta.app_id')?.trim();
+      let subs = await wa<any>(ctx, `${waba}/subscribed_apps`);
+      let subscribed = isAppSubscribed(subs, ourAppId);
+      if (!subscribed) {
+        try {
+          await subscribeWaba(ctx, waba);
+          subs = await wa<any>(ctx, `${waba}/subscribed_apps`);
+          subscribed = isAppSubscribed(subs, ourAppId);
+        } catch {
+          /* report missing subscription below */
+        }
+      }
+      ctx.saveMeta({ wabaSubscribed: subscribed });
       steps.push(
         subscribed
           ? { key: 'subscription', title: 'Subscribed to your WhatsApp Business Account', status: 'ok', detail: 'Your Meta app is subscribed, so Meta sends this number’s messages to AgentHive.' }
@@ -179,7 +199,7 @@ export const whatsapp: ConnectorDef = {
     fields: [
       { key: 'phoneNumberId', label: 'Phone number ID', placeholder: '1092837465…', help: 'WhatsApp → API Setup. A long number; it is not the phone number itself.' },
       { key: 'accessToken', label: 'Access token', secret: true, placeholder: 'EAAG…' },
-      { key: 'wabaId', label: 'WhatsApp Business Account ID', placeholder: '2083746500…', optional: true, help: 'Also on WhatsApp → API Setup. With it, AgentHive subscribes your number so Meta sends messages here. Without it, messages usually never arrive.' },
+      { key: 'wabaId', label: 'WhatsApp Business Account ID', placeholder: '2083746500…', optional: true, prominent: true, help: 'Also on WhatsApp → API Setup (Messaging account ID). AgentHive uses this to subscribe your app so Meta sends incoming messages here.' },
       { key: 'appSecret', label: 'Meta app secret', secret: true, optional: true, help: 'App settings → Basic → App secret → Show. Lets AgentHive check that messages really come from Meta. Not needed here if you saved it once in Settings → Server.' },
     ],
     verify: async (env, input) => {
