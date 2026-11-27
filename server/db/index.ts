@@ -294,7 +294,8 @@ export class Db {
       if (this.kind === 'postgres') {
         this.rawExec('BEGIN');
         try {
-          this.rawExec(postgresMigration(m.sql));
+          if (m.sql.trim()) this.rawExec(postgresMigration(m.sql));
+          m.run?.(this);
           this.query('INSERT INTO _migrations (id, name, applied_at) VALUES ($1,$2,$3)', [m.id, m.name, new Date().toISOString()]);
           this.rawExec('COMMIT');
         } catch (e) {
@@ -303,7 +304,8 @@ export class Db {
         }
       } else {
         this.tx(() => {
-          this.exec(m.sql);
+          if (m.sql.trim()) this.exec(m.sql);
+          m.run?.(this);
           this.run('INSERT INTO _migrations (id, name, applied_at) VALUES (?,?,?)', m.id, m.name, new Date().toISOString());
         });
       }

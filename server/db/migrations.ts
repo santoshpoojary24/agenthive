@@ -1,7 +1,62 @@
+import type { Db } from './index.ts';
+
 export interface Migration {
   id: number;
   name: string;
   sql: string;
+  run?: (db: Db) => void;
+}
+
+const CREDIT_WALLETS_SQL = `
+CREATE TABLE IF NOT EXISTS credit_wallets (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  balance_paise INTEGER NOT NULL DEFAULT 0 CHECK (balance_paise >= 0),
+  updated_at TEXT NOT NULL
+);`;
+
+const CREDIT_TRANSACTIONS_SQL = `
+CREATE TABLE IF NOT EXISTS credit_transactions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('topup','usage')),
+  amount_paise INTEGER NOT NULL,
+  balance_paise INTEGER NOT NULL CHECK (balance_paise >= 0),
+  reference_id TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_credit_transactions_ws ON credit_transactions(workspace_id, created_at);`;
+
+const CREDIT_TOPUPS_SQL = `
+CREATE TABLE IF NOT EXISTS credit_topups (
+  order_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  payment_id TEXT UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('created','paid')),
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_credit_topups_ws ON credit_topups(workspace_id, created_at);`;
+
+function tableColumns(db: Db, table: string): Set<string> {
+  if (db.kind === 'postgres') {
+    const rows = db.all<{ column_name: string }>(
+      'SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?',
+      table,
+    );
+    return new Set(rows.map((row) => row.column_name));
+  }
+  const rows = db.all<{ name: string }>(`PRAGMA table_info("${table.replace(/"/g, '""')}")`);
+  return new Set(rows.map((row) => row.name));
+}
+
+function ensureTableColumns(db: Db, table: string, requiredColumns: readonly string[], createSql: string): void {
+  const columns = tableColumns(db, table);
+  if (requiredColumns.every((column) => columns.has(column))) return;
+  if (columns.size > 0) db.exec(`DROP TABLE IF EXISTS "${table.replace(/"/g, '""')}"`);
+  db.exec(createSql);
 }
 
 /**
@@ -1114,5 +1169,29 @@ CREATE TABLE IF NOT EXISTS credit_topups (
 );
 CREATE INDEX IF NOT EXISTS idx_credit_topups_ws ON credit_topups(workspace_id, created_at);
 `,
+  },
+  {
+    id: 24,
+    name: 'repair_legacy_credit_transactions_schema',
+    sql: '',
+    run(db) {
+      ensureTableColumns(db, 'credit_wallets', ['workspace_id', 'balance_paise', 'updated_at'], CREDIT_WALLETS_SQL);
+      ensureTableColumns(
+        db,
+        'credit_transactions',
+        ['id', 'workspace_id', 'type', 'amount_paise', 'balance_paise', 'reference_id', 'description', 'created_at'],
+        CREDIT_TRANSACTIONS_SQL,
+      );
+      ensureTableColumns(
+        db,
+        'credit_topups',
+        ['order_id', 'workspace_id', 'user_id', 'amount_paise', 'payment_id', 'status', 'created_at', 'paid_at'],
+        CREDIT_TOPUPS_SQL,
+      );
+      db.exec('DROP TABLE IF EXISTS credit_orders');
+      if (tableColumns(db, 'workspaces').has('credit_balance_usd')) {
+        db.exec('ALTER TABLE workspaces DROP COLUMN credit_balance_usd');
+      }
+    },
   },
 ];
