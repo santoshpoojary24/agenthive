@@ -225,7 +225,9 @@ describe('all-provider key test', () => {
 
 describe('AI provider fallback', () => {
   let h: Harness;
+  let client: Client;
   let workspaceId: string;
+  let w: (path: string) => string;
   let directRequests = 0;
   let directFails = true;
   const requestedModels: string[] = [];
@@ -256,7 +258,7 @@ describe('AI provider fallback', () => {
       },
     });
     h.world.geminiKeys.add('test-key-not-used');
-    ({ wid: workspaceId } = await h.workspace());
+    ({ wid: workspaceId, client, w } = await h.workspace());
     fundCredits(h, workspaceId);
   });
   after(async () => h.close());
@@ -276,19 +278,22 @@ describe('AI provider fallback', () => {
     assert.equal(usage?.cost_known, 1);
   });
 
-  it('marks successful calls without provider-reported cost as unpriced', async () => {
+  it('estimates wallet cost from token usage when a provider omits its charge', async () => {
     directFails = false;
+    const balanceBefore = h.svc.credits.balancePaise(workspaceId);
     const result = await h.svc.llm.generate(
       { workspaceId, purpose: 'provider-unpriced-test' },
       { system: 'Reply briefly.', messages: [{ role: 'user', text: 'hello' }], tier: 'balanced', maxOutputTokens: 16 },
     );
     assert.equal(result.provider, 'cohere');
-    const usage = h.svc.db.get<{ provider: string; cost_known: number }>(
-      `SELECT provider, cost_known FROM usage_ledger WHERE workspace_id = ? AND purpose = 'provider-unpriced-test'`,
+    const usage = h.svc.db.get<{ provider: string; cost_known: number; cost_usd: number }>(
+      `SELECT provider, cost_known, cost_usd FROM usage_ledger WHERE workspace_id = ? AND purpose = 'provider-unpriced-test'`,
       workspaceId,
     );
     assert.equal(usage?.provider, 'cohere');
     assert.equal(usage?.cost_known, 0);
+    assert.ok(Math.abs((usage?.cost_usd ?? 0) - 0.000018) < 1e-10);
+    assert.equal(h.svc.credits.balancePaise(workspaceId), balanceBefore - 1);
     assert.equal(h.svc.usage.summary(workspaceId).unpricedCalls, 1);
   });
 
@@ -318,7 +323,24 @@ describe('AI provider fallback', () => {
   it('uses Gemini and makes no paid-provider request after the wallet is empty', async () => {
     h.svc.credits.debitUsage(workspaceId, 1000, 90, 'drain-provider-test-wallet');
     h.svc.workspaces.patchSettings(workspaceId, { aiProvider: 'cohere' });
+    const catalog = await client.get(w('/ai/models'));
+    const cohere = catalog.body.providers.find((p: any) => p.id === 'cohere');
+    assert.equal(cohere.locked, true);
+    assert.deepEqual(cohere.models, []);
+
     const before = directRequests;
+    const playground = await client.post(w('/ai/playground/run'), { providerId: 'cohere', prompt: 'hello' });
+    assert.equal(playground.status, 402);
+    assert.equal(directRequests, before);
+    const externalPlayground = await client.post(w('/ai/playground/run'), {
+      providerType: 'openai',
+      baseUrl: 'https://api.example.test/v1',
+      apiKey: 'ad-hoc-key',
+      prompt: 'hello',
+    });
+    assert.equal(externalPlayground.status, 402);
+    assert.equal(directRequests, before);
+
     const result = await h.svc.llm.generate(
       { workspaceId, purpose: 'provider-zero-balance-test' },
       { system: 'Reply briefly.', messages: [{ role: 'user', text: 'hello' }], tier: 'balanced', maxOutputTokens: 16 },
@@ -608,8 +630,8 @@ describe('working-only models, external API keys & Playground', () => {
       assert.equal(groqStatus.quota.remaining, 92);
       assert.equal(groqStatus.quota.limit, 100);
       assert.equal(groqStatus.quota.percentUsed, 8);
-      assert.equal(groqStatus.usage.calls, 1);
-      assert.equal(groqStatus.usage.todayCalls, 1);
+      assert.equal(groqStatus.usage.calls, 2, 'the catalog probe and live request are both metered');
+      assert.equal(groqStatus.usage.todayCalls, 2);
 
       // 5. Playground probes an ad-hoc external key before saving
       const probe = await client.post(w('/ai/playground/probe'), {

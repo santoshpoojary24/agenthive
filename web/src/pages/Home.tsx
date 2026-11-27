@@ -11,6 +11,7 @@ import { Button, ErrorState, Input, Loading, Meter, Notice, Page, SectionTitle }
 import { Menu } from '../ui/overlay';
 import { StaffBadge } from '../ui/badge';
 import { ApprovalItem, ConversationRow, TaskRow } from './shared';
+import { useAiModelCatalog } from '../ui/AiModelPicker';
 
 type SectionId = 'needs' | 'team' | 'tasks' | 'setup' | 'today' | 'conversations';
 interface Layout {
@@ -75,6 +76,7 @@ export function Home() {
   const { wid, ws, to, can } = useWs();
   const { user } = useSession();
   const nav = useNavigate();
+  useAiModelCatalog(can('admin'));
   const [layout, setLayout] = useStoredState<Layout>(`ah.home.${wid}`, DEFAULT);
   const ov = useWQuery<Overview>('/overview', { poll: 10000 });
   const agents = useWQuery<{ agents: Agent[] }>('/agents', { poll: 8000 });

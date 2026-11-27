@@ -348,7 +348,7 @@ export class LlmGateway {
     // If only a model was given without a provider, try matching it to a configured provider.
     if (!preferred && preferredModel) {
       const match = resolved.find((p) =>
-        p.apiKey && (staticModelsFor(p, this.config.gemini).includes(preferredModel) || (this.verifiedModels.get(p.id) ?? []).includes(preferredModel)),
+        p.apiKey && (staticModelsFor(p, this.config.gemini).includes(preferredModel) || (this.verifiedModels.get(`${workspaceId}:${p.id}`) ?? []).includes(preferredModel)),
       );
       if (match) preferred = match.id;
     }
@@ -531,10 +531,12 @@ export class LlmGateway {
     const probeOne = async (model: string) => {
       const t0 = Date.now();
       try {
-        await client.generate(
+        this.usage.assertProviderCanSpend(workspaceId, provider.id);
+        const response = await client.generate(
           { system: 'Reply with: ok', messages: [{ role: 'user', text: 'ping' }], tier: 'balanced', model, maxOutputTokens: 256 },
           8_000,
         );
+        this.recordProviderUsage(workspaceId, 'model-discovery', response, provider.id);
         return { ok: true as const, model, latencyMs: Date.now() - t0 };
       } catch (err) {
         const kind = err instanceof LlmError ? err.kind : 'unavailable';
@@ -557,7 +559,7 @@ export class LlmGateway {
     for (const r of restResults) {
       if (r.ok) working.push({ model: r.model, latencyMs: r.latencyMs });
       else {
-        if (r.kind === 'bad_request' || r.kind === 'empty') this.coolModel(provider.id, r.model);
+        if (r.kind === 'bad_request' || r.kind === 'empty') this.coolModel(workspaceId, provider.id, r.model);
         failed.push({ model: r.model, reason: r.reason, kind: r.kind });
       }
     }
@@ -579,11 +581,27 @@ export class LlmGateway {
       ids.map(async (id) => {
         const provider = byId.get(id)!;
         const configured = Boolean(provider.apiKey);
+        const locked = id !== 'google' && !this.usage.hasCredits(workspaceId);
         if (!configured) {
           return {
             id,
             name: provider.name,
             configured: false,
+            locked: false,
+            isExternal: provider.isExternal,
+            defaultModel: '',
+            workingModels: [] as string[],
+            models: [] as string[],
+            unavailableCount: 0,
+          };
+        }
+
+        if (locked) {
+          return {
+            id,
+            name: provider.name,
+            configured: true,
+            locked: true,
             isExternal: provider.isExternal,
             defaultModel: '',
             workingModels: [] as string[],
@@ -594,24 +612,25 @@ export class LlmGateway {
 
         const cacheKey = `${workspaceId}:${id}:${provider.apiKey!.slice(-6)}`;
         let cached = this.verifiedCatalog.get(cacheKey);
-        if ((!cached || now - cached.at >= VERIFIED_CATALOG_TTL_MS) && (id === 'google' || this.usage.hasCredits(workspaceId))) {
+        if (!cached || now - cached.at >= VERIFIED_CATALOG_TTL_MS) {
           const result = await this.verifyProviderModels(workspaceId, provider, { maxCandidates: 10 });
           const workingIds = result.working.map((w) => w.model);
           if (workingIds.length) {
-            this.verifiedModels.set(id, workingIds);
+            this.verifiedModels.set(`${workspaceId}:${id}`, workingIds);
           }
           cached = { at: now, models: workingIds, failedCount: result.failed.length };
           this.verifiedCatalog.set(cacheKey, cached);
         }
         cached ??= { at: now, models: [], failedCount: 0 };
 
-        const runtimeVerified = (this.verifiedModels.get(id) ?? []).filter((m) => !this.isModelCooling(id, m));
-        const workingModels = [...new Set([...cached.models, ...runtimeVerified])].filter((m) => !this.isModelCooling(id, m));
+        const runtimeVerified = (this.verifiedModels.get(`${workspaceId}:${id}`) ?? []).filter((m) => !this.isModelCooling(workspaceId, id, m));
+        const workingModels = [...new Set([...cached.models, ...runtimeVerified])].filter((m) => !this.isModelCooling(workspaceId, id, m));
 
         return {
           id,
           name: provider.name,
           configured: true,
+          locked: false,
           isExternal: provider.isExternal,
           defaultModel: workingModels[0] ?? '',
           workingModels,
@@ -623,41 +642,55 @@ export class LlmGateway {
     return { preferredProvider, preferredModel, providers };
   }
 
-  private markModelWorking(id: string, model: string): void {
+  private markModelWorking(workspaceId: string, id: string, model: string): void {
     const clean = model.trim();
     if (!clean) return;
-    this.coolingModels.delete(`${id}:${clean}`);
-    const existing = this.verifiedModels.get(id) ?? [];
-    this.verifiedModels.set(id, [clean, ...existing.filter((m) => m !== clean)].slice(0, 20));
+    this.coolingModels.delete(`${workspaceId}:${id}:${clean}`);
+    const key = `${workspaceId}:${id}`;
+    const existing = this.verifiedModels.get(key) ?? [];
+    this.verifiedModels.set(key, [clean, ...existing.filter((m) => m !== clean)].slice(0, 20));
   }
 
-  private coolModel(id: string, model: string): void {
-    this.coolingModels.set(`${id}:${model}`, Date.now() + MODEL_COOLDOWN_MS);
+  private coolModel(workspaceId: string, id: string, model: string): void {
+    this.coolingModels.set(`${workspaceId}:${id}:${model}`, Date.now() + MODEL_COOLDOWN_MS);
     // Remove newly cooled model from verifiedCatalog entries for this provider
     for (const [key, entry] of this.verifiedCatalog.entries()) {
-      if (key.includes(`:${id}:`)) {
+      if (key.startsWith(`${workspaceId}:${id}:`)) {
         entry.models = entry.models.filter((m) => m !== model);
       }
     }
   }
 
-  private isModelCooling(id: string, model: string): boolean {
-    const until = this.coolingModels.get(`${id}:${model}`);
+  private isModelCooling(workspaceId: string, id: string, model: string): boolean {
+    const key = `${workspaceId}:${id}:${model}`;
+    const until = this.coolingModels.get(key);
     if (!until) return false;
     if (until <= Date.now()) {
-      this.coolingModels.delete(`${id}:${model}`);
+      this.coolingModels.delete(key);
       return false;
     }
     return true;
   }
 
-  private candidateModelsFor(id: string, providerConfig: ResolvedProvider, primaryModel: string, maxCount = 3): string[] {
-    const verified = this.verifiedModels.get(id) ?? [];
-    const cached = this.modelCache.get(id)?.models ?? [];
+  private candidateModelsFor(workspaceId: string, id: string, providerConfig: ResolvedProvider, primaryModel: string, maxCount = 3): string[] {
+    const verified = this.verifiedModels.get(`${workspaceId}:${id}`) ?? [];
+    const cached = this.modelCache.get(`${workspaceId}:${id}`)?.models ?? [];
     const staticList = staticModelsFor(providerConfig, this.config.gemini);
     const all = [...new Set([primaryModel, ...verified, ...staticList, ...cached].filter(Boolean))];
-    const ready = all.filter((m) => !this.isModelCooling(id, m));
+    const ready = all.filter((m) => !this.isModelCooling(workspaceId, id, m));
     return (ready.length ? ready : [primaryModel]).slice(0, maxCount);
+  }
+
+  private recordProviderUsage(workspaceId: string, purpose: string, response: LlmResponse, provider: string): void {
+    this.usage.record({
+      workspaceId,
+      purpose,
+      model: response.model,
+      provider: response.provider ?? provider,
+      costUsd: response.costUsd,
+      tokensIn: response.usage.tokensIn,
+      tokensOut: response.usage.tokensOut,
+    });
   }
 
   private pctOf(used: number | undefined | null, limit: number | undefined | null): number | null {
@@ -875,8 +908,9 @@ export class LlmGateway {
             try {
               const response = await client.generate(request, 25_000);
               const workingModel = provider.models.balanced || response.model;
-              this.markModelWorking(id, workingModel);
-              if (response.model && response.model !== workingModel) this.markModelWorking(id, response.model);
+              this.recordProviderUsage(workspaceId, 'provider-diagnosis', response, id);
+              this.markModelWorking(workspaceId, id, workingModel);
+              if (response.model && response.model !== workingModel) this.markModelWorking(workspaceId, id, response.model);
               return {
                 provider: id,
                 name: provider.name,
@@ -893,7 +927,7 @@ export class LlmGateway {
               probed.push({ model: provider.models.balanced, ok: false, reason, kind });
               // If the key itself was not rejected (401/403) or rate-limited, probe candidate models on this key!
               if (kind === 'bad_request' || kind === 'empty') {
-                this.coolModel(id, provider.models.balanced);
+                this.coolModel(workspaceId, id, provider.models.balanced);
                 const discovered = await discoverRemoteModels(provider, this.fetcher, this.config.gemini);
                 this.modelCache.set(`${workspaceId}:${id}`, { at: Date.now(), models: discovered });
                 const candidates = [...new Set([...staticModelsFor(provider, this.config.gemini), ...discovered])]
@@ -902,8 +936,9 @@ export class LlmGateway {
                 for (const candidate of candidates) {
                   try {
                     const res = await client.generate({ ...request, model: candidate }, 20_000);
-                    this.markModelWorking(id, candidate);
-                    if (res.model && res.model !== candidate) this.markModelWorking(id, res.model);
+                    this.recordProviderUsage(workspaceId, 'provider-diagnosis', res, id);
+                    this.markModelWorking(workspaceId, id, candidate);
+                    if (res.model && res.model !== candidate) this.markModelWorking(workspaceId, id, res.model);
                     probed.push({ model: candidate, ok: true });
                     return {
                       provider: id,
@@ -998,7 +1033,7 @@ export class LlmGateway {
     for (const model of provider.modelsToProbe()) {
       const r = await provider.probe(model);
       if (r.ok) {
-        this.markModelWorking('google', model);
+        this.markModelWorking(workspaceId, 'google', model);
         models.push({ model, ok: true });
       } else {
         models.push({ model, ok: false, reason: r.reason, kind: r.kind });
@@ -1072,7 +1107,7 @@ export class LlmGateway {
             const { working, failed } = await this.verifyProviderModels(workspaceId, provider, { maxCandidates: 10 });
             const workingIds = working.map((w) => w.model);
             if (workingIds.length) {
-              for (const m of workingIds) this.markModelWorking(id, m);
+              for (const m of workingIds) this.markModelWorking(workspaceId, id, m);
               const cacheKey = `${workspaceId}:${id}:${provider.apiKey!.slice(-6)}`;
               this.verifiedCatalog.set(cacheKey, { at: Date.now(), models: workingIds, failedCount: failed.length });
             }
@@ -1175,7 +1210,7 @@ export class LlmGateway {
 
     if (!isAdhoc && safeWorking.length) {
       const workingIds = safeWorking.map((w) => w.model);
-      for (const m of workingIds) this.markModelWorking(provider.id, m);
+      for (const m of workingIds) this.markModelWorking(workspaceId, provider.id, m);
       const cacheKey = `${workspaceId}:${provider.id}:${provider.apiKey!.slice(-6)}`;
       this.verifiedCatalog.set(cacheKey, { at: Date.now(), models: workingIds, failedCount: safeFailed.length });
     }
@@ -1211,6 +1246,7 @@ export class LlmGateway {
     const prompt = input.prompt?.trim();
     if (!prompt) throw badRequest('Prompt cannot be empty.');
     const { provider, isAdhoc } = this.resolvePlaygroundTarget(workspaceId, input);
+    this.usage.assertProviderCanSpend(workspaceId, provider.id);
     const chosenModel = input.model?.trim() || (provider.id === 'google' ? this.config.gemini.models.balanced : provider.models.balanced || provider.model);
 
     const req: LlmRequest = {
@@ -1256,19 +1292,9 @@ export class LlmGateway {
       const res = await client.generate(req);
       const latencyMs = Date.now() - t0;
 
-      if (!isAdhoc) {
-        this.markModelWorking(provider.id, chosenModel);
-        if (res.rateLimit) this.liveRateLimits.set(provider.id, res.rateLimit);
-        this.usage.record({
-          workspaceId,
-          purpose: 'playground',
-          model: res.model || chosenModel,
-          provider: res.provider ?? provider.id,
-          costUsd: res.costUsd,
-          tokensIn: res.usage.tokensIn,
-          tokensOut: res.usage.tokensOut,
-        });
-      }
+      if (!isAdhoc) this.markModelWorking(workspaceId, provider.id, chosenModel);
+      if (res.rateLimit) this.liveRateLimits.set(provider.id, res.rateLimit);
+      this.recordProviderUsage(workspaceId, 'playground', res, provider.id);
 
       return {
         ok: true,
@@ -1315,7 +1341,7 @@ export class LlmGateway {
           const providerReq = item.modelOverride ? { ...req, model: item.modelOverride } : req;
           res = await item.provider.generate(providerReq);
           routedVia = item.id;
-          this.markModelWorking('google', item.modelOverride || res.model);
+          this.markModelWorking(meta.workspaceId, 'google', item.modelOverride || res.model);
           break;
         } catch (error) {
           if (error instanceof AppError) throw error;
@@ -1330,13 +1356,13 @@ export class LlmGateway {
         continue;
       }
 
-      const candidates = this.candidateModelsFor(item.id, item.config, item.config.model, 3);
+      const candidates = this.candidateModelsFor(meta.workspaceId, item.id, item.config, item.config.model, 3);
       for (const model of candidates) {
         try {
           res = await item.provider.generate({ ...req, model });
           routedVia = item.id;
-          this.markModelWorking(item.id, model);
-          if (res.model && res.model !== model) this.markModelWorking(item.id, res.model);
+          this.markModelWorking(meta.workspaceId, item.id, model);
+          if (res.model && res.model !== model) this.markModelWorking(meta.workspaceId, item.id, res.model);
           break;
         } catch (error) {
           if (error instanceof AppError) throw error;
@@ -1347,7 +1373,7 @@ export class LlmGateway {
           lastError = llmErr;
           if (llmErr.kind === 'blocked' || llmErr.kind === 'not_configured') throw llmErr;
           if (llmErr.kind === 'bad_request' || llmErr.kind === 'empty') {
-            this.coolModel(item.id, model);
+            this.coolModel(meta.workspaceId, item.id, model);
             continue; // try another working model on this same API key
           }
           break; // auth / rate_limit / unavailable: move straight to the next provider

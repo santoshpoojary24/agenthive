@@ -6,6 +6,7 @@ export interface AiModelProviderOption {
   id: string;
   name: string;
   configured: boolean;
+  locked?: boolean;
   isExternal?: boolean;
   defaultModel: string;
   workingModels?: string[];
@@ -49,9 +50,13 @@ export function AiModelPicker({
   modelHint?: string;
 }) {
   const catalog = useAiModelCatalog();
+  const credits = useWQuery<{ balancePaise: number }>('/credits', { poll: 2000 });
   const [customMode, setCustomMode] = useState(false);
   const providers = catalog.data?.providers ?? [];
   const selectedProvider = providers.find((p) => p.id === provider);
+  const selectedProviderLocked =
+    selectedProvider?.locked ||
+    (credits.isError || (credits.data !== undefined && credits.data.balancePaise <= 0)) && provider !== 'google';
   const knownModels = selectedProvider?.models ?? [];
   const workingSet = new Set(selectedProvider?.workingModels ?? []);
   const modelOptions = model && !knownModels.includes(model) ? [model, ...knownModels] : knownModels;
@@ -84,8 +89,8 @@ export function AiModelPicker({
         >
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
-            <option key={p.id} value={p.id} disabled={!p.configured}>
-              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (no key)`}
+            <option key={p.id} value={p.id} disabled={!p.configured || p.locked}>
+              {p.locked ? `${p.name} (locked · top up)` : p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (no key)`}
             </option>
           ))}
         </select>
@@ -95,7 +100,7 @@ export function AiModelPicker({
               <input
                 type="text"
                 value={model}
-                disabled={disabled}
+                disabled={disabled || selectedProviderLocked}
                 onChange={(e) => onChange({ provider, model: e.target.value })}
                 placeholder={selectedProvider?.defaultModel || 'model-id'}
                 aria-label={modelLabel}
@@ -112,13 +117,15 @@ export function AiModelPicker({
           ) : (
             <select
               value={model}
-              disabled={disabled || catalog.isLoading}
+              disabled={disabled || catalog.isLoading || selectedProviderLocked}
               onChange={(e) => handleModelChange(e.target.value)}
               aria-label={modelLabel}
               title="Working AI models for the selected provider"
               className="max-w-[14rem] rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-brand"
             >
-              {modelOptions.length === 0 && selectedProvider?.configured ? (
+              {selectedProviderLocked ? (
+                <option value="">Locked · top up to use this provider</option>
+              ) : modelOptions.length === 0 && selectedProvider?.configured ? (
                 <option value="">No working models found</option>
               ) : (
                 <option value="">
@@ -144,8 +151,8 @@ export function AiModelPicker({
         <Select value={provider} onChange={(e) => handleProviderChange(e.target.value)} disabled={disabled || catalog.isLoading}>
           <option value="">{autoLabel}</option>
           {providers.map((p) => (
-            <option key={p.id} value={p.id} disabled={!p.configured}>
-              {p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (key not configured)`}
+            <option key={p.id} value={p.id} disabled={!p.configured || p.locked}>
+              {p.locked ? `${p.name} (locked · top up)` : p.configured ? `${p.name}${p.isExternal ? ' (External)' : ''}` : `${p.name} (key not configured)`}
             </option>
           ))}
         </Select>
@@ -160,7 +167,7 @@ export function AiModelPicker({
             <Input
               value={model}
               onChange={(e) => onChange({ provider, model: e.target.value })}
-              disabled={disabled}
+              disabled={disabled || selectedProviderLocked}
               placeholder={selectedProvider?.defaultModel || 'e.g. meta/llama-3.3-70b-instruct'}
             />
             <button
@@ -172,8 +179,10 @@ export function AiModelPicker({
             </button>
           </div>
         ) : (
-          <Select value={model} onChange={(e) => handleModelChange(e.target.value)} disabled={disabled || catalog.isLoading}>
-            {modelOptions.length === 0 && selectedProvider?.configured ? (
+          <Select value={model} onChange={(e) => handleModelChange(e.target.value)} disabled={disabled || catalog.isLoading || selectedProviderLocked}>
+            {selectedProviderLocked ? (
+              <option value="">Locked · top up to use this provider</option>
+            ) : modelOptions.length === 0 && selectedProvider?.configured ? (
               <option value="">No working models found (test in Settings → AI)</option>
             ) : (
               <option value="">

@@ -75,7 +75,8 @@ export class UsageService {
     const provider = u.provider ?? 'google';
     const reportedCost = typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) && u.costUsd >= 0 ? u.costUsd : undefined;
     const costKnown = provider === 'google' || reportedCost !== undefined;
-    const cost = reportedCost ?? (provider === 'google' ? costOf(u.model, u.tokensIn, u.tokensOut) : 0);
+    const estimatedCost = costOf(u.model, u.tokensIn, u.tokensOut);
+    const cost = reportedCost ?? estimatedCost;
     this.db.tx(() => {
       this.db.run(
         `INSERT INTO usage_ledger (id, workspace_id, agent_id, task_id, run_id, purpose, model, tokens_in, tokens_out, cost_usd, created_at, provider, cost_known)
@@ -95,8 +96,7 @@ export class UsageService {
         costKnown ? 1 : 0,
       );
       if (provider !== 'google') {
-        const walletCost = reportedCost ?? costOf(u.model, u.tokensIn, u.tokensOut);
-        this.credits.debitUsage(u.workspaceId, walletCost, this.inrPerUsd, `${u.taskId ?? u.runId ?? u.purpose}:${newId('usage')}`);
+        this.credits.debitUsage(u.workspaceId, cost, this.inrPerUsd, `${u.taskId ?? u.runId ?? u.purpose}:${newId('usage')}`);
       }
     });
     this.warnIfNeeded(u.workspaceId);

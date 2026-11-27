@@ -76,12 +76,12 @@ Live account quota is shown only when the provider exposes a usable endpoint:
 * **xKiro**: daily token limit and remaining tokens when the `/v1/usage` response includes those fields.
 * **Google, Agnes, BlazeAPI, Cohere, NVIDIA NIM, and Requesty**: use the linked provider dashboard for account-level quota or billing. AgentHive does not infer a remaining balance from token counts.
 
-Tracked AgentHive usage is workspace-scoped; it does not include activity from other applications or workspaces that use the same provider account.
+Tracked AgentHive usage is workspace-scoped; it does not include activity from other applications or workspaces that use the same provider account. The model catalog is discovered automatically when an admin opens Home or a model selector. Successful paid-provider catalog probes are included in workspace usage.
 
 ## 5. Understand billing and the budget
 
-Paid models are allowed. A provider may charge for a selected model even when its API key is configured successfully. Check the provider's pricing and dashboard before using paid models.
+Paid models require a positive workspace credit balance. AgentHive deducts provider-reported costs when available and otherwise estimates costs from reported input/output tokens; successful model-discovery probes and Playground runs are also metered. When the balance reaches zero, paid providers are locked and only configured Gemini keys remain available. Check the provider's pricing and dashboard before using paid models; upstream dashboards remain authoritative for actual charges.
 
-AgentHive records token counts for successful requests. It uses Google's model pricing for Gemini estimates and records OpenRouter's reported USD cost when available. Other providers are marked **unpriced** because their charges are not normalized by AgentHive; those calls are not included in AgentHive's dollar budget estimate. The budget page warns when this happens. Provider dashboards remain authoritative for actual charges. **Test all keys** checks each configured server provider key with one small request and probes configured Gemini models. Tests can consume quota or incur charges and are excluded from workspace usage totals.
+AgentHive records token counts for successful requests. It uses provider-reported USD cost when available and otherwise applies a per-token estimate to the workspace wallet and budget. The usage page identifies calls without a provider-reported charge as estimated. **Test all keys** and model discovery send real small requests; paid-provider responses are metered and may consume workspace credits.
 
 Voice calls and semantic embeddings still require a Google Gemini key. The other providers are used for text and tool calls.
