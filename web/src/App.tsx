@@ -36,6 +36,7 @@ const Company = lazy(() => import('./pages/Company'));
 const Engineer = lazy(() => import('./pages/Engineer'));
 const ConnectEditor = lazy(() => import('./pages/ConnectEditor'));
 const PublicBooking = lazy(() => import('./pages/PublicBooking'));
+const VerifyPhonePage = lazy(() => import('./pages/VerifyPhone'));
 
 /** Shown for a moment while the app checks who is signed in. */
 function Boot() {
@@ -56,6 +57,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const loc = useLocation();
   if (loading) return <Boot />;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  if (user.requiresPhoneVerification && loc.pathname !== '/verify-phone') return <Navigate to="/verify-phone" replace />;
   return <>{children}</>;
 }
 
@@ -81,6 +83,7 @@ function Landing() {
   const { user, workspaces, loading } = useSession();
   if (loading) return <Boot />;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.requiresPhoneVerification) return <Navigate to="/verify-phone" replace />;
   const last = store.get('ah.lastWorkspace');
   const target = workspaces.find((w) => w.id === last) ?? workspaces[0];
   return <Navigate to={target ? `/w/${target.id}` : '/welcome'} replace />;
@@ -92,6 +95,7 @@ export function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/verify-phone" element={<RequireAuth><VerifyPhonePage /></RequireAuth>} />
         <Route path="/cookies" element={<CookiesPage />} />
         <Route path="/consent" element={<ConsentPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />

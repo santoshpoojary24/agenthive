@@ -31,6 +31,9 @@ const EnvSchema = z.object({
   COOKIE_SECURE: z.string().optional(),
   /** New accounts allowed per hour from one IP address. */
   SIGNUP_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(20),
+  LOGIN_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(20),
+  TWO_FACTOR_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(15),
+  OTP_SEND_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(10),
   /** Booking requests allowed per hour from one address on the public booking page (the "Use on your website" feature). */
   PUBLIC_BOOKING_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(10),
 
@@ -110,6 +113,15 @@ const EnvSchema = z.object({
   NOTION_CLIENT_SECRET: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_SMTP_KEY: z.string().optional(),
+  BREVO_SMTP_LOGIN: z.string().optional(),
+  BREVO_SMTP_HOST: z.string().default('smtp-relay.brevo.com'),
+  BREVO_SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  BREVO_MCP_KEY: z.string().optional(),
+  BREVO_SENDER_EMAIL: z.string().optional(),
+  BREVO_SENDER_NAME: z.string().default('AgentHive'),
+  BREVO_SMS_SENDER: z.string().default('AgentHive'),
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   AI_CREDIT_INR_PER_USD: z.coerce.number().finite().positive().max(100000).default(90),
@@ -143,9 +155,28 @@ export const DEFAULT_ENDPOINTS = {
   blueskyApi: 'https://bsky.social',
   discordApi: 'https://discord.com',
   resendApi: 'https://api.resend.com',
+  brevoApi: 'https://api.brevo.com/v3',
+  brevoMcp: 'https://mcp.brevo.com/v1/brevo/mcp',
   googleRevoke: 'https://oauth2.googleapis.com/revoke',
 } as const;
 export type Endpoints = Record<keyof typeof DEFAULT_ENDPOINTS, string>;
+
+/** Decodes Brevo's base64 MCP token (`{"api_key":"xkeysib-..."}`) into a REST API key if valid. */
+export function decodeBrevoMcpApiKey(mcpKey?: string): string | undefined {
+  const trimmed = mcpKey?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(Buffer.from(normalized, 'base64').toString('utf8')) as unknown;
+    if (parsed && typeof parsed === 'object' && typeof (parsed as { api_key?: unknown }).api_key === 'string') {
+      const apiKey = (parsed as { api_key: string }).api_key.trim();
+      return apiKey || undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 export type AiProviderId = 'google' | 'agnes' | 'blaze' | 'cohere' | 'nvidia' | 'openrouter' | 'requesty' | 'xkiro';
 
@@ -184,6 +215,9 @@ export type Config = {
   allowPrivateNetwork: boolean;
   cookieSecure: boolean;
   signupRatePerHour: number;
+  loginRatePer15Min: number;
+  twoFactorRatePer15Min: number;
+  otpSendRatePer15Min: number;
   publicBookingRatePerHour: number;
   videoMaxPerDay: number;
   gemini: {
@@ -214,6 +248,17 @@ export type Config = {
   email?: {
     resendApiKey?: string;
     from?: string;
+  };
+  brevo?: {
+    apiKey?: string;
+    smtpKey?: string;
+    smtpLogin?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+    mcpKey?: string;
+    senderEmail?: string;
+    senderName?: string;
+    smsSender?: string;
   };
   razorpay: {
     keyId?: string;
@@ -304,6 +349,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     allowPrivateNetwork: e.ALLOW_PRIVATE_NETWORK_REQUESTS,
     cookieSecure,
     signupRatePerHour: e.SIGNUP_RATE_PER_HOUR,
+    loginRatePer15Min: e.LOGIN_RATE_PER_15_MIN,
+    twoFactorRatePer15Min: e.TWO_FACTOR_RATE_PER_15_MIN,
+    otpSendRatePer15Min: e.OTP_SEND_RATE_PER_15_MIN,
     publicBookingRatePerHour: e.PUBLIC_BOOKING_RATE_PER_HOUR,
     videoMaxPerDay: e.VIDEO_MAX_PER_DAY,
     gemini: {
@@ -339,6 +387,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       grievanceResponseDays: e.GRIEVANCE_RESPONSE_DAYS,
     },
     ...(e.RESEND_API_KEY ? { email: { resendApiKey: e.RESEND_API_KEY, from: e.EMAIL_FROM || 'AgentHive Privacy <noreply@agenthive.app>' } } : {}),
+    brevo: {
+      apiKey: e.BREVO_API_KEY?.trim() || decodeBrevoMcpApiKey(e.BREVO_MCP_KEY),
+      smtpKey: e.BREVO_SMTP_KEY?.trim() || undefined,
+      smtpLogin: e.BREVO_SMTP_LOGIN?.trim() || undefined,
+      smtpHost: e.BREVO_SMTP_HOST.trim() || 'smtp-relay.brevo.com',
+      smtpPort: e.BREVO_SMTP_PORT,
+      mcpKey: e.BREVO_MCP_KEY?.trim() || undefined,
+      senderEmail: e.BREVO_SENDER_EMAIL?.trim() || undefined,
+      senderName: e.BREVO_SENDER_NAME.trim() || 'AgentHive',
+      smsSender: e.BREVO_SMS_SENDER.trim() || 'AgentHive',
+    },
     razorpay: {
       keyId: e.RAZORPAY_KEY_ID,
       keySecret: e.RAZORPAY_KEY_SECRET,
@@ -359,7 +418,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     },
     endpoints: { ...DEFAULT_ENDPOINTS },
   };
-  const { platform, endpoints, gemini, aiProviders, razorpay, ...rest } = overrides;
+  const { platform, endpoints, gemini, aiProviders, razorpay, brevo, ...rest } = overrides;
   return {
     ...base,
     ...rest,
@@ -376,6 +435,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       providers: aiProviders?.providers ?? base.aiProviders.providers,
     },
     razorpay: { ...base.razorpay, ...(razorpay ?? {}) },
+    brevo: { ...base.brevo, ...(brevo ?? {}) },
     platform: { ...base.platform, ...(platform ?? {}) },
     endpoints: { ...base.endpoints, ...(endpoints ?? {}) },
   };

@@ -113,6 +113,8 @@ export class FakeWorld {
       blueskyApi: b('bsky'),
       discordApi: b('discord'),
       resendApi: b('resend'),
+      brevoApi: `${b('brevo')}/v3`,
+      brevoMcp: `${b('brevo')}/mcp`,
       googleRevoke: `${b('google')}/revoke`,
     };
   }
@@ -419,6 +421,15 @@ export class FakeWorld {
       case 'slack': {
         if (r.path === '/auth.test') return out.json(200, { ok: true, team: 'Acme', team_id: 'T1', user_id: 'U1', user: 'bot' });
         if (r.path === '/chat.postMessage') return out.json(200, { ok: true, channel: r.body?.channel, ts: '1700000000.0001' });
+        return;
+      }
+      case 'brevo': {
+        if (r.path === '/v3/senders' && r.method === 'GET') {
+          return out.json(200, { senders: [{ id: 1, name: 'AgentHive Test', email: 'noreply@example.com', active: true }] });
+        }
+        if (r.path === '/v3/smtp/email' && r.method === 'POST') return out.json(201, { messageId: `mail_${this.calls.length}` });
+        if (r.path === '/v3/transactionalSMS/send' && r.method === 'POST') return out.json(201, { messageId: this.calls.length });
+        if (r.path === '/mcp' && r.method === 'POST') return out.json(200, { jsonrpc: '2.0', id: 1, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'brevo-fake' } } });
         return;
       }
     }

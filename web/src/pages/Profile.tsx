@@ -33,8 +33,23 @@ function ProfileContent() {
   useEffect(() => {
     void setName(user?.name ?? '');
   }, [user?.name]);
+  useEffect(() => {
+    setPhone(user?.phone ?? '');
+  }, [user?.phone]);
   const [cur, setCur] = useState('');
   const [next, setNext] = useState('');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+  const [phoneCurrentPassword, setPhoneCurrentPassword] = useState('');
+  const [phoneChallenge, setPhoneChallenge] = useState('');
+  const [phoneEmailCode, setPhoneEmailCode] = useState('');
+  const [phoneSentTo, setPhoneSentTo] = useState<string | null>(null);
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [passwordChallenge, setPasswordChallenge] = useState('');
+  const [passwordEmailCode, setPasswordEmailCode] = useState('');
+  const [passwordSentTo, setPasswordSentTo] = useState<string | null>(null);
+  const [passwordOtpBusy, setPasswordOtpBusy] = useState(false);
+  const [passwordOtpError, setPasswordOtpError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState('');
@@ -44,16 +59,81 @@ function ProfileContent() {
   const [delError, setDelError] = useState<string | null>(null);
 
   const saveName = useAction(() => api.patch('/auth/profile', { name: name.trim() }), { success: 'Profile saved.', onSuccess: () => void refresh() });
-  const changePw = useAction(() => api.post('/auth/password', { currentPassword: user?.hasPassword ? cur : undefined, newPassword: next }), {
+  const changePw = useAction(() => api.post('/auth/password', {
+    currentPassword: user?.hasPassword ? cur : undefined,
+    newPassword: next,
+    challengeId: passwordChallenge,
+    emailCode: passwordEmailCode,
+  }), {
     success: user?.hasPassword ? 'Password changed. Other devices were signed out.' : 'Password set.',
     onSuccess: () => {
       setCur('');
       setNext('');
+      setPasswordChallenge('');
+      setPasswordEmailCode('');
+      setPasswordSentTo(null);
       void refresh();
       void qc.invalidateQueries({ queryKey: ['security'] });
     },
   });
   if (!user) return null;
+
+  const requestContactCode = async () => {
+    setPhoneBusy(true);
+    setPhoneError(null);
+    try {
+      const receipt = await api.post<{ challengeId: string; maskedEmail: string }>('/auth/phone/send-otp', {
+        phone: phone.trim() || undefined,
+        currentPassword: user.hasPassword ? phoneCurrentPassword : undefined,
+      });
+      setPhoneChallenge(receipt.challengeId);
+      setPhoneSentTo(receipt.maskedEmail);
+      setPhoneEmailCode('');
+    } catch (e) {
+      setPhoneError(errorText(e));
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const verifyContact = async () => {
+    setPhoneBusy(true);
+    setPhoneError(null);
+    try {
+      await api.post('/auth/phone/verify', {
+        challengeId: phoneChallenge,
+        phone: phone.trim() || undefined,
+        emailCode: phoneEmailCode,
+      });
+      await refresh();
+      setPhoneChallenge('');
+      setPhoneCurrentPassword('');
+      setPhoneEmailCode('');
+      setPhoneSentTo(null);
+      toast.show('Email verified and contact details updated.');
+    } catch (e) {
+      setPhoneError(errorText(e));
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const requestPasswordCode = async () => {
+    setPasswordOtpBusy(true);
+    setPasswordOtpError(null);
+    try {
+      const receipt = await api.post<{ challengeId: string; maskedEmail: string }>('/auth/password/send-otp', {
+        currentPassword: user.hasPassword ? cur : undefined,
+      });
+      setPasswordChallenge(receipt.challengeId);
+      setPasswordSentTo(receipt.maskedEmail);
+      setPasswordEmailCode('');
+    } catch (e) {
+      setPasswordOtpError(errorText(e));
+    } finally {
+      setPasswordOtpBusy(false);
+    }
+  };
 
   const downloadMyData = async () => {
     setExporting(true);
@@ -124,6 +204,55 @@ function ProfileContent() {
 
       <PhoneAlertsCard />
 
+      <Card
+        title="Email verification & contact"
+        hint={user.emailVerified ? 'Your email is verified and protects password changes.' : 'Verify your email before changing your password.'}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted">
+            Email: {user.emailVerified ? 'Verified' : 'Not verified'}{user.phone ? ` · Phone: ${user.phone}` : ''}
+          </p>
+          {phoneError && <Notice tone="danger">{phoneError}</Notice>}
+          {!phoneChallenge ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Optional phone number" hint="Use + and the country code, for example +919876543210.">
+                <Input type="tel" inputMode="tel" autoComplete="tel" pattern="[+][1-9][0-9]{7,14}" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+919876543210" />
+              </Field>
+              {user.hasPassword && (
+                <Field label="Current password" hint="Required to update contact details.">
+                  <Input type="password" autoComplete="current-password" value={phoneCurrentPassword} onChange={(e) => setPhoneCurrentPassword(e.target.value)} />
+                </Field>
+              )}
+              <div className="sm:col-span-2">
+                <Button variant="secondary" loading={phoneBusy} disabled={user.hasPassword && !phoneCurrentPassword} onClick={() => void requestContactCode()}>
+                  Send email verification code
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-sm text-muted">Verification code sent to {phoneSentTo}.</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Email verification code">
+                  <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={phoneEmailCode} onChange={(e) => setPhoneEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+                </Field>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="primary" loading={phoneBusy} disabled={phoneEmailCode.length !== 6} onClick={() => void verifyContact()}>
+                  Verify code
+                </Button>
+                <Button variant="ghost" disabled={phoneBusy} onClick={() => { setPhoneChallenge(''); setPhoneSentTo(null); }}>
+                  Cancel
+                </Button>
+                <Button variant="ghost" disabled={phoneBusy} onClick={() => void requestContactCode()}>
+                  Resend code
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+
       <Card title="Look and feel" hint="Saved on this device only.">
         <div className="flex flex-wrap gap-x-10 gap-y-4">
           <div>
@@ -157,18 +286,30 @@ function ProfileContent() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (next.length >= 10) changePw.mutate();
+          if (passwordChallenge && next.length >= 10 && passwordEmailCode.length === 6) changePw.mutate();
         }}
       >
         <Card
           title={user.hasPassword ? 'Change password' : 'Set a password'}
-          hint={user.hasPassword ? 'Changing it signs you out everywhere else.' : 'You signed in with Google. A password lets you also sign in with your email.'}
+          hint={!user.emailVerified
+            ? 'Verify your email above before changing your password.'
+            : user.hasPassword
+              ? 'Changing it signs you out everywhere else.'
+              : 'You signed in with Google. A password lets you also sign in with your email.'}
           footer={
-            <Button type="submit" variant="primary" loading={changePw.isPending} disabled={next.length < 10 || (user.hasPassword && !cur)}>
-              {user.hasPassword ? 'Change password' : 'Set password'}
-            </Button>
+            passwordChallenge ? (
+              <Button type="submit" variant="primary" loading={changePw.isPending} disabled={next.length < 10 || passwordEmailCode.length !== 6 || (user.hasPassword && !cur)}>
+                {user.hasPassword ? 'Verify and change password' : 'Verify and set password'}
+              </Button>
+            ) : (
+              <Button type="button" variant="primary" loading={passwordOtpBusy} disabled={!user.emailVerified || (user.hasPassword && (!cur || !next)) || (!user.hasPassword && !next)} onClick={() => void requestPasswordCode()}>
+                Send verification code
+              </Button>
+            )
           }
         >
+          {passwordOtpError && <Notice tone="danger" className="mb-4">{passwordOtpError}</Notice>}
+          {passwordSentTo && passwordChallenge && <Notice tone="ok" className="mb-4">Code sent to {passwordSentTo}.</Notice>}
           <div className="grid gap-4 sm:grid-cols-2">
             {user.hasPassword && (
               <Field label="Current password">
@@ -179,6 +320,21 @@ function ProfileContent() {
               <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={10} maxLength={200} />
             </Field>
           </div>
+          {passwordChallenge && (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field label="Email verification code">
+                <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={passwordEmailCode} onChange={(e) => setPasswordEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+              </Field>
+              <div className="flex gap-2 sm:col-span-2">
+                <Button type="button" variant="ghost" disabled={passwordOtpBusy} onClick={() => { setPasswordChallenge(''); setPasswordSentTo(null); }}>
+                  Cancel
+                </Button>
+                <Button type="button" variant="ghost" loading={passwordOtpBusy} onClick={() => void requestPasswordCode()}>
+                  Resend code
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       </form>
 

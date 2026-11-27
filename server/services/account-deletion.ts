@@ -139,12 +139,6 @@ export class AccountDeletionService {
   ): Promise<AccountDeletionReceipt['emailConfirmation']> {
     const key = this.config.email?.resendApiKey;
     const from = this.config.email?.from;
-    if (!key || !from) {
-      return {
-        status: 'not_configured',
-        detail: 'No outbound mailer configured (RESEND_API_KEY / EMAIL_FROM). Download your Deletion Receipt directly.',
-      };
-    }
     const text = [
       `Hello ${name},`,
       '',
@@ -159,31 +153,61 @@ export class AccountDeletionService {
       'If you did not request this deletion, contact support or your server administrator immediately.',
     ].join('\n');
 
-    try {
-      const res = await this.fetcher(`${this.config.endpoints.resendApi.replace(/\/$/, '')}/emails`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${key}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [email],
-          subject: 'Your AgentHive account has been permanently deleted',
-          text,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) {
-        const msg = (await res.text()).slice(0, 200);
-        this.log.warn('account deletion confirmation email failed', { status: res.status, msg });
-        return { status: 'failed', provider: 'resend', detail: `Email provider returned HTTP ${res.status}` };
+    if (key && from) {
+      try {
+        const res = await this.fetcher(`${this.config.endpoints.resendApi.replace(/\/$/, '')}/emails`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${key}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            from,
+            to: [email],
+            subject: 'Your AgentHive account has been permanently deleted',
+            text,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) {
+          const msg = (await res.text()).slice(0, 200);
+          this.log.warn('account deletion confirmation email failed', { status: res.status, msg });
+          return { status: 'failed', provider: 'resend', detail: `Email provider returned HTTP ${res.status}` };
+        }
+        return { status: 'sent', provider: 'resend' };
+      } catch (e) {
+        this.log.warn('account deletion confirmation email error', { error: (e as Error).message });
+        return { status: 'failed', provider: 'resend', detail: (e as Error).message };
       }
-      return { status: 'sent', provider: 'resend' };
-    } catch (e) {
-      this.log.warn('account deletion confirmation email error', { error: (e as Error).message });
-      return { status: 'failed', provider: 'resend', detail: (e as Error).message };
     }
+
+    const { resolveBrevoSender, sendBrevoEmail, hasBrevoSmtpFallback } = await import('../lib/brevo.ts');
+    try {
+      const sender = await resolveBrevoSender(this.config, this.fetcher, this.log, { throwOnApiError: true });
+      if (sender && (this.config.brevo?.apiKey || hasBrevoSmtpFallback(this.config))) {
+        const { transport } = await sendBrevoEmail(
+          this.config,
+          this.fetcher,
+          {
+            toEmail: email,
+            toName: name,
+            subject: 'Your AgentHive account has been permanently deleted',
+            text,
+            from: sender,
+          },
+          this.log,
+        );
+        return { status: 'sent', provider: transport === 'brevo_smtp' ? 'brevo-smtp' : 'brevo' };
+      }
+    } catch (e) {
+      this.log.warn('account deletion confirmation email error via Brevo', { error: (e as Error).message });
+      return { status: 'failed', provider: 'brevo', detail: (e as Error).message };
+    }
+
+    return {
+      status: 'not_configured',
+      detail: 'No outbound mailer configured (RESEND_API_KEY / EMAIL_FROM or BREVO_API_KEY). Download your Deletion Receipt directly.',
+    };
   }
 
   async deleteAccount(input: AccountDeletionInput): Promise<AccountDeletionReceipt> {

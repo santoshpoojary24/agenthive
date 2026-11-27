@@ -7,6 +7,7 @@ import { AgentService } from './services/agents.ts';
 import { AssistantService } from './services/assistant/service.ts';
 import { AuditService } from './services/audit.ts';
 import { AuthService } from './services/auth.ts';
+import { AuthOtpService } from './services/auth-otp.ts';
 import { AccountDeletionService } from './services/account-deletion.ts';
 import { ComplianceService } from './services/compliance.ts';
 import { SecurityService } from './services/security.ts';
@@ -72,6 +73,7 @@ export interface Services {
   assistant: AssistantService;
   webhooks: WebhookService;
   auth: AuthService;
+  authOtp: AuthOtpService;
   accountDeletion: AccountDeletionService;
   compliance: ComplianceService;
   security: SecurityService;
@@ -172,6 +174,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   alerts.attach(approvals, webhooks);
   const packs = new PackService(db, agents, knowledge, wsSettings, audit);
   const auth = new AuthService(db, config, audit);
+  const authOtp = new AuthOtpService(db, config, fetcher, log.child({ c: 'auth_otp' }));
   const compliance = new ComplianceService(db, config, audit);
   const security = new SecurityService(db, config, box, audit, auth);
   const workspaces = new WorkspaceService(db, box, audit, agents, llm, usage, notifications, connections, media);
@@ -217,6 +220,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
     assistant,
     webhooks,
     auth,
+    authOtp,
     accountDeletion,
     compliance,
     security,

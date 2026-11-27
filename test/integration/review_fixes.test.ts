@@ -141,7 +141,10 @@ describe('Google sign-in', () => {
   });
 
   it('nobody can register a password account on top of a Google one', async () => {
-    const r = await h.client().post('/api/auth/signup', { name: 'Mallory', email: 'boss@acme.test', password: 'another-long-password-1' });
+    const client = h.client();
+    const phone = '+15555553333';
+    const otp = await h.signupOtp(client, 'boss@acme.test', phone);
+    const r = await client.post('/api/auth/signup', { name: 'Mallory', email: 'boss@acme.test', phone, password: 'another-long-password-1', ...otp });
     assert.equal(r.status, 409);
   });
 
@@ -151,9 +154,14 @@ describe('Google sign-in', () => {
     assert.equal((await googleIn(c)).status, 302);
     const me = (await c.get('/api/auth/me')).body.user;
     assert.equal(me.hasPassword, false);
+    assert.equal(me.emailVerified, true);
+    assert.equal(me.requiresPhoneVerification, false);
+    const phone = '+15555553334';
+    const phoneOtp = await h.phoneSetupOtp(c, 'gonly@acme.test', phone);
+    assert.equal((await c.post('/api/auth/phone/verify', { phone, ...phoneOtp })).status, 200);
     // a session that is hours old (a stolen cookie) is not enough
     h.svc.db.run(`UPDATE sessions SET created_at = ? WHERE user_id = ?`, new Date(Date.now() - 3 * 3600_000).toISOString(), me.id);
-    const pw = await c.post('/api/auth/password', { newPassword: 'attackers-new-password-9' });
+    const pw = await c.post('/api/auth/password/send-otp', {});
     assert.equal(pw.status, 403);
     assert.equal(pw.body.error.code, 'recent_sign_in_required');
     assert.equal((await c.post('/api/auth/2fa/setup', {})).status, 403);
@@ -161,7 +169,8 @@ describe('Google sign-in', () => {
     // signing in again with Google makes it a fresh session, and then it works
     const fresh = h.client();
     assert.equal((await googleIn(fresh)).status, 302);
-    assert.equal((await fresh.post('/api/auth/password', { newPassword: 'my-own-new-password-9' })).status, 200);
+    const passwordOtp = await h.passwordOtp(fresh, 'gonly@acme.test', phone);
+    assert.equal((await fresh.post('/api/auth/password', { newPassword: 'my-own-new-password-9', ...passwordOtp })).status, 200);
     h.world.reset();
   });
 });

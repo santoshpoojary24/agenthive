@@ -1194,4 +1194,36 @@ CREATE INDEX IF NOT EXISTS idx_credit_topups_ws ON credit_topups(workspace_id, c
       }
     },
   },
+  {
+    id: 25,
+    name: 'auth_email_phone_otp',
+    sql: `
+ALTER TABLE users ADD COLUMN phone TEXT;
+ALTER TABLE users ADD COLUMN phone_verified_at TEXT;
+ALTER TABLE users ADD COLUMN phone_verification_required INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE auth_otp_challenges (
+  id TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL CHECK (purpose IN ('signup','phone_setup','password_change')),
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email_code_hash TEXT NOT NULL,
+  phone_code_hash TEXT NOT NULL,
+  email_attempts INTEGER NOT NULL DEFAULT 0,
+  phone_attempts INTEGER NOT NULL DEFAULT 0,
+  email_verified_at TEXT,
+  phone_verified_at TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+CREATE INDEX idx_auth_otp_user ON auth_otp_challenges(user_id, purpose, created_at);
+CREATE INDEX idx_auth_otp_expiry ON auth_otp_challenges(expires_at);
+CREATE TABLE auth_otp_send_limits (
+  destination_hash TEXT PRIMARY KEY,
+  window_started_at TEXT NOT NULL,
+  sends INTEGER NOT NULL
+);
+`,
+  },
 ];

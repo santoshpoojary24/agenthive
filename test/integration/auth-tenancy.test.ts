@@ -21,7 +21,9 @@ describe('accounts and sessions', () => {
     const c = h.client();
     assert.equal((await c.post('/api/auth/signup', { email: 'nope', password: 'longenough1', name: 'X' })).status, 400);
     assert.equal((await c.post('/api/auth/signup', { email: 'x@example.com', password: 'short', name: 'X' })).status, 400);
-    const dup = await c.post('/api/auth/signup', { email: 'FIRST@example.com', password: 'longenough1', name: 'X' });
+    const phone = '+15555551111';
+    const otp = await h.signupOtp(c, 'FIRST@example.com', phone);
+    const dup = await c.post('/api/auth/signup', { email: 'FIRST@example.com', phone, password: 'longenough1', name: 'X', ...otp });
     assert.equal(dup.status, 409);
   });
 
@@ -79,13 +81,14 @@ describe('accounts and sessions', () => {
   });
 
   it('changes the password and signs out other devices', async () => {
-    const { client: a } = await h.signup('pw@example.com');
+    const { client: a, user } = await h.signup('pw@example.com');
     const other = h.client();
     await other.post('/api/auth/login', { email: 'pw@example.com', password: 'a-very-good-password' });
     assert.ok((await other.get('/api/auth/me')).body.user);
-    const wrong = await a.post('/api/auth/password', { currentPassword: 'nope', newPassword: 'brand-new-password' });
+    const wrong = await a.post('/api/auth/password/send-otp', { currentPassword: 'nope' });
     assert.equal(wrong.status, 400);
-    assert.equal((await a.post('/api/auth/password', { currentPassword: 'a-very-good-password', newPassword: 'brand-new-password' })).status, 200);
+    const otp = await h.passwordOtp(a, 'pw@example.com', user.phone, 'a-very-good-password');
+    assert.equal((await a.post('/api/auth/password', { currentPassword: 'a-very-good-password', newPassword: 'brand-new-password', ...otp })).status, 200);
     assert.equal((await other.get('/api/auth/me')).body.user, null);
     assert.ok((await a.get('/api/auth/me')).body.user);
     const fresh = h.client();
@@ -249,8 +252,10 @@ describe('workspace isolation and roles', () => {
     h.svc.config.allowSignup = false;
     try {
       const c = h.client();
-      assert.equal((await c.post('/api/auth/signup', { email: 'random@example.com', password: 'a-very-good-password', name: 'R' })).status, 403);
-      const ok = await c.post('/api/auth/signup', { email: 'invitee@example.com', password: 'a-very-good-password', name: 'Invitee', invite: token });
+      assert.equal((await c.post('/api/auth/signup/send-otp', { email: 'random@example.com', phone: '+15555551112' })).status, 403);
+      const phone = '+15555551113';
+      const otp = await h.signupOtp(c, 'invitee@example.com', phone, token);
+      const ok = await c.post('/api/auth/signup', { email: 'invitee@example.com', phone, password: 'a-very-good-password', name: 'Invitee', invite: token, ...otp });
       assert.equal(ok.status, 201);
       assert.ok(ok.body.workspaces.some((w: any) => w.name === 'Alpha Co'));
     } finally {

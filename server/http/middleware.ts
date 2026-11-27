@@ -96,9 +96,14 @@ export function createAuthMiddleware(svc: Services) {
     if (token) req.user = svc.auth.resolveSession(token) ?? undefined;
     next();
   };
-  const requireUser: RequestHandler = (req, _res, next) => (req.user ? next() : next(unauthorized()));
+  const requireUser: RequestHandler = (req, _res, next) => {
+    if (!req.user) return next(unauthorized());
+    if (req.user.requiresPhoneVerification && !req.path.startsWith('/phone/')) return next(forbidden('Verify your email and phone to continue.'));
+    next();
+  };
   const requireAdmin: RequestHandler = (req, _res, next) => {
     if (!req.user) return next(unauthorized());
+    if (req.user.requiresPhoneVerification) return next(forbidden('Verify your email and phone to continue.'));
     if (!req.user.isPlatformAdmin) return next(forbidden('Only the server administrator can do that.'));
     next();
   };
@@ -107,6 +112,7 @@ export function createAuthMiddleware(svc: Services) {
     (min: Role = 'viewer'): RequestHandler =>
     (req, _res, next) => {
       if (!req.user) return next(unauthorized());
+      if (req.user.requiresPhoneVerification) return next(forbidden('Verify your email and phone to continue.'));
       const id = String(req.params.wid ?? '');
       try {
         if (req.apiToken) {

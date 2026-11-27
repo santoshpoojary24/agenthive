@@ -1,8 +1,9 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { RateLimiter } from '../../lib/rate-limit.ts';
-import { notFound, tooMany } from '../../lib/errors.ts';
+import { badRequest, forbidden, notFound, tooMany } from '../../lib/errors.ts';
 import { publicUser } from '../../services/auth.ts';
+import { normalizeE164 } from '../../services/auth-otp.ts';
 import { safeReturn } from '../../services/oauth.ts';
 import type { Services } from '../../container.ts';
 import { actorOf, h, oauthCookieName, parse, parseCookies, requestBase, sessionCookieName, setCookie, twoFactorCookieName, visitorCookieName } from '../middleware.ts';
@@ -11,8 +12,12 @@ import type { createAuthMiddleware } from '../middleware.ts';
 const Email = z.string().trim().min(3).max(200);
 const Signup = z.object({
   email: Email,
+  phone: z.string().min(9).max(16).optional(),
   password: z.string().min(1).max(200),
   name: z.string().trim().min(1).max(100),
+  challengeId: z.string().min(1).max(200),
+  emailCode: z.string().regex(/^\d{6}$/),
+  phoneCode: z.string().regex(/^\d{6}$/).optional(),
   invite: z.string().max(200).optional(),
   consentAccepted: z.boolean().optional(),
   consentLanguage: z.enum(['en', 'hi']).optional(),
@@ -31,12 +36,27 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
   const r = Router();
   const cookie = sessionCookieName(svc.config);
   // Wrong passwords are counted (and paused) per account and per address by the sign-in guard. This only stops floods.
-  const loginIpLimiter = new RateLimiter(15 * 60_000, 100);
+  const loginIpLimiter = new RateLimiter(15 * 60_000, svc.config.loginRatePer15Min);
   const signupLimiter = new RateLimiter(60 * 60_000, svc.config.signupRatePerHour);
 
   const twoFactorCookie = twoFactorCookieName(svc.config);
-  const secondStepIpLimiter = new RateLimiter(15 * 60_000, 30);
+  const secondStepIpLimiter = new RateLimiter(15 * 60_000, svc.config.twoFactorRatePer15Min);
   const sensitiveLimiter = new RateLimiter(15 * 60_000, 20);
+  const otpSendIpLimiter = new RateLimiter(15 * 60_000, svc.config.otpSendRatePer15Min);
+  const otpVerifyIpLimiter = new RateLimiter(15 * 60_000, 30);
+  const limitOtpSend = (req: Request) => {
+    if (!otpSendIpLimiter.take(req.ip || 'x')) throw tooMany('Too many verification code requests. Wait a few minutes and try again.');
+  };
+  const limitOtpVerify = (req: Request) => {
+    if (!otpVerifyIpLimiter.take(req.ip || 'x')) throw tooMany('Too many verification attempts. Wait a few minutes and try again.');
+  };
+  const reauthenticate = async (userId: string, sessionId: string, currentPassword?: string) => {
+    const user = svc.auth.getUser(userId);
+    if (!user) throw notFound('Account');
+    if (user.password_hash) await svc.auth.verifyCurrentPassword(userId, currentPassword);
+    else svc.security.requireRecentSignIn(userId, sessionId);
+    return user;
+  };
 
   const startSession = (req: any, res: any, userId: string) => {
     // A new sign-in never reuses a session token that arrived with the request.
@@ -65,12 +85,43 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
   });
 
   r.post(
+    '/signup/send-otp',
+    h(async (req, res) => {
+      limitOtpSend(req);
+      const b = parse(z.object({ email: Email, phone: z.string().min(9).max(16).optional(), invite: z.string().max(200).optional() }), req.body);
+      const invite = b.invite ? svc.workspaces.previewInvite(b.invite) : undefined;
+      if (!svc.auth.signupOpen() && !invite) throw forbidden('Sign-ups are closed on this server. Ask an admin for an invite.');
+      const receipt = await svc.authOtp.issue({
+        purpose: 'signup',
+        email: b.email,
+        phone: b.phone,
+      });
+      res.json(receipt);
+    }),
+  );
+
+  r.post(
     '/signup',
     h(async (req, res) => {
       if (!signupLimiter.take(req.ip || 'x')) throw tooMany('Too many sign-ups from this network. Try again later.');
       const b = parse(Signup, req.body);
+      limitOtpVerify(req);
+      let phone: string | undefined;
+      if (b.phone?.trim()) {
+        phone = normalizeE164(b.phone) ?? undefined;
+        if (!phone) throw badRequest('Enter a phone number in international format, including the + and country code.');
+      }
+      svc.auth.validateSignupCredentials(b.email, b.password, b.name);
+      svc.authOtp.verify({
+        challengeId: b.challengeId,
+        purpose: 'signup',
+        email: b.email,
+        phone,
+        emailCode: b.emailCode,
+        phoneCode: b.phoneCode,
+      });
       const invite = b.invite ? svc.workspaces.previewInvite(b.invite) : undefined;
-      const user = await svc.auth.signup({ email: b.email, password: b.password, name: b.name, inviteEmail: invite?.email });
+      const user = await svc.auth.signup({ email: b.email, phone, password: b.password, name: b.name, inviteEmail: invite?.email });
       if (b.invite) svc.workspaces.acceptInvite(b.invite, user);
       startSession(req, res, user.id);
       if (b.consentAccepted) {
@@ -146,11 +197,100 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
   );
 
   r.post(
+    '/phone/send-otp',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      limitOtpSend(req);
+      const b = parse(z.object({ phone: z.string().min(9).max(16).optional(), currentPassword: z.string().max(200).optional() }), req.body ?? {});
+      const user = await reauthenticate(req.user!.id, req.user!.sessionId, b.currentPassword);
+      let phone: string | undefined;
+      if (b.phone?.trim()) {
+        phone = normalizeE164(b.phone) ?? undefined;
+        if (!phone) throw badRequest('Enter a phone number in international format, including the + and country code.');
+      }
+      res.json(await svc.authOtp.issue({ purpose: 'phone_setup', userId: user.id, email: user.email, phone }));
+    }),
+  );
+
+  r.post(
+    '/phone/verify',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitOtpVerify(req);
+      const b = parse(
+        z.object({
+          challengeId: z.string().min(1).max(200),
+          phone: z.string().min(9).max(16).optional(),
+          emailCode: z.string().regex(/^\d{6}$/),
+          phoneCode: z.string().regex(/^\d{6}$/).optional(),
+        }),
+        req.body,
+      );
+      const user = svc.auth.getUser(req.user!.id);
+      if (!user) throw notFound('Account');
+      let phone: string | undefined;
+      if (b.phone?.trim()) {
+        phone = normalizeE164(b.phone) ?? undefined;
+        if (!phone) throw badRequest('The phone number on this verification request is invalid.');
+      }
+      svc.authOtp.verify({
+        challengeId: b.challengeId,
+        purpose: 'phone_setup',
+        userId: user.id,
+        email: user.email,
+        phone,
+        emailCode: b.emailCode,
+        phoneCode: b.phoneCode,
+      });
+      svc.auth.updateVerifiedContacts(user.id, phone);
+      res.json({ user: publicUser(svc.auth.getUser(user.id)!) });
+    }),
+  );
+
+  r.post(
+    '/password/send-otp',
+    mw.requireUser,
+    h(async (req, res) => {
+      limitSensitive(req.user!.id);
+      limitOtpSend(req);
+      const b = parse(z.object({ currentPassword: z.string().max(200).optional() }), req.body);
+      const user = await reauthenticate(req.user!.id, req.user!.sessionId, b.currentPassword);
+      if (!user.email_verified_at) {
+        throw badRequest('Verify your email in Profile before changing your password.');
+      }
+      res.json(await svc.authOtp.issue({ purpose: 'password_change', userId: user.id, email: user.email, phone: user.phone ?? undefined }));
+    }),
+  );
+
+  r.post(
     '/password',
     mw.requireUser,
     h(async (req, res) => {
-      const b = parse(z.object({ currentPassword: z.string().max(200).optional(), newPassword: z.string().min(1).max(200) }), req.body);
-      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId); // only matters when there is no password yet
+      limitOtpVerify(req);
+      const b = parse(
+        z.object({
+          currentPassword: z.string().max(200).optional(),
+          newPassword: z.string().min(1).max(200),
+          challengeId: z.string().min(1).max(200),
+          emailCode: z.string().regex(/^\d{6}$/),
+          phoneCode: z.string().regex(/^\d{6}$/).optional(),
+        }),
+        req.body,
+      );
+      const user = svc.auth.getUser(req.user!.id);
+      if (!user?.email_verified_at) throw badRequest('Verify your email in Profile before changing your password.');
+      svc.security.requireRecentSignIn(req.user!.id, req.user!.sessionId);
+      await svc.auth.validatePasswordChange(user.id, b.currentPassword, b.newPassword);
+      svc.authOtp.verify({
+        challengeId: b.challengeId,
+        purpose: 'password_change',
+        userId: user.id,
+        email: user.email,
+        phone: user.phone ?? undefined,
+        emailCode: b.emailCode,
+        phoneCode: b.phoneCode,
+      });
       await svc.auth.changePassword(req.user!.id, b.currentPassword, b.newPassword, req.user!.sessionId);
       res.json({ ok: true });
     }),

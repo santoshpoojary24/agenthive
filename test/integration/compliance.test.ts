@@ -62,10 +62,14 @@ describe('India DPDP compliance, cookies and timestamped consent ledger', () => 
     assert.equal(denied.status, 404);
 
     // Visitor signs up with explicit DPDP consentAccepted=true -> pre-signup record is linked AND signup consent recorded
+    const phone = '+15555552222';
+    const otp = await h.signupOtp(visitor, 'asha-dpdp@example.com', phone);
     const signupRes = await visitor.post('/api/auth/signup', {
       name: 'Asha Rao',
       email: 'asha-dpdp@example.com',
+      phone,
       password: 'a-very-good-password',
+      ...otp,
       consentAccepted: true,
       consentLanguage: 'en',
     });
@@ -159,10 +163,14 @@ describe('India DPDP compliance, cookies and timestamped consent ledger', () => 
 
       // Sign up sets granular consent; cookie banner stays pending until user acts on banner/cookies page
       const freshVisitor = h2.client();
+      const phone = '+15555552223';
+      const otp = await h2.signupOtp(freshVisitor, 'granular@example.com', phone);
       await freshVisitor.post('/api/auth/signup', {
         name: 'Granular User',
         email: 'granular@example.com',
+        phone,
         password: 'a-very-good-password',
+        ...otp,
         consentAccepted: true,
         consentPurposes: { preferences: false, analytics: false, ai_processing: false, communications: false },
       });

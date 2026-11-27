@@ -296,9 +296,9 @@ describe('sign-in lockout', () => {
   it('a wrong current password when changing it counts too', async () => {
     const { client } = await h.signup('lock-change@example.com');
     const seen: number[] = [];
-    for (let i = 0; i < 6; i++) seen.push((await client.post('/api/auth/password', { currentPassword: 'wrong-wrong-wrong', newPassword: 'brand-new-password' })).status);
+    for (let i = 0; i < 6; i++) seen.push((await client.post('/api/auth/password/send-otp', { currentPassword: 'wrong-wrong-wrong' })).status);
     assert.deepEqual(seen, [400, 400, 400, 400, 400, 429]);
-    assert.equal((await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'brand-new-password' })).status, 429);
+    assert.equal((await client.post('/api/auth/password/send-otp', { currentPassword: PASSWORD })).status, 429);
   });
 });
 
@@ -383,10 +383,11 @@ describe('sessions', () => {
   });
 
   it('changing the password signs every other device out', async () => {
-    const { client } = await h.signup('sess-pw@example.com');
+    const { client, user } = await h.signup('sess-pw@example.com');
     const thief = h.client();
     await login('sess-pw@example.com')(thief);
-    const r = await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'a-brand-new-passphrase' });
+    const otp = await h.passwordOtp(client, 'sess-pw@example.com', user.phone, PASSWORD);
+    const r = await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'a-brand-new-passphrase', ...otp });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal((await thief.get('/api/auth/me')).body.user, null, 'whoever had the old password is out');
     assert.ok((await client.get('/api/auth/me')).body.user);
@@ -417,17 +418,22 @@ describe('sessions', () => {
 
   it('the session cookie is HttpOnly and SameSite, and Secure when the site is https', async () => {
     const c = h.client();
-    const r = await c.call('POST', '/api/auth/signup', { email: 'sess-cookie@example.com', password: PASSWORD, name: 'Cookie' });
+    const phone = '+15555554441';
+    const otp = await h.signupOtp(c, 'sess-cookie@example.com', phone);
+    const r = await c.call('POST', '/api/auth/signup', { email: 'sess-cookie@example.com', phone, password: PASSWORD, name: 'Cookie', ...otp });
     const set = r.headers.getSetCookie().find((x) => x.startsWith('ah_session='))!;
     assert.match(set, /HttpOnly/);
     assert.match(set, /SameSite=Lax/);
     const secure = await createHarness({ overrides: { cookieSecure: true } });
     try {
-      const s = await secure.client().call('POST', '/api/auth/signup', { email: 'sess-secure@example.com', password: PASSWORD, name: 'Secure' });
-      const sc = s.headers.getSetCookie().find((x) => x.startsWith('__Host-ah_session='))!;
-      assert.match(sc, /Secure/);
-      assert.match(sc, /Path=\//);
-      assert.doesNotMatch(sc, /Domain=/, 'a __Host- cookie cannot be shared with sibling sites');
+      const sc = secure.client();
+      const phone = '+15555554442';
+      const otp = await secure.signupOtp(sc, 'sess-secure@example.com', phone);
+      const s = await sc.call('POST', '/api/auth/signup', { email: 'sess-secure@example.com', phone, password: PASSWORD, name: 'Secure', ...otp });
+      const secureCookie = s.headers.getSetCookie().find((x) => x.startsWith('__Host-ah_session='))!;
+      assert.match(secureCookie, /Secure/);
+      assert.match(secureCookie, /Path=\//);
+      assert.doesNotMatch(secureCookie, /Domain=/, 'a __Host- cookie cannot be shared with sibling sites');
     } finally {
       await secure.close();
     }
@@ -442,6 +448,9 @@ describe('passwords', () => {
   after(async () => h.close());
 
   it('sign-up refuses short, common and email-based passwords with a reason a person can act on', async () => {
+    const c = h.client();
+    const email = 'ananya.rao@example.com';
+    const phone = '+15555554443';
     const tries: [string, RegExp][] = [
       ['short1', /at least 10/],
       ['password123', /most common/],
@@ -449,20 +458,28 @@ describe('passwords', () => {
       ['my-pw-asha-ananya-1', /email/],
     ];
     for (const [pw, why] of tries) {
-      const r = await h.client().post('/api/auth/signup', { email: 'ananya.rao@example.com', password: pw, name: 'Ananya Rao' });
+      const otp = await h.signupOtp(c, email, phone);
+      const r = await c.post('/api/auth/signup', { email, phone, password: pw, name: 'Ananya Rao', ...otp });
       assert.equal(r.status, 400, pw);
       assert.match(r.body.error.message, why, pw);
     }
-    const ok = await h.client().post('/api/auth/signup', { email: 'ananya.rao@example.com', password: 'a long sentence works fine', name: 'Ananya Rao' });
+    const otp = await h.signupOtp(c, email, phone);
+    const ok = await c.post('/api/auth/signup', { email, phone, password: 'a long sentence works fine', name: 'Ananya Rao', ...otp });
     assert.equal(ok.status, 201);
   });
 
   it('changing it applies the same rules, and only a new password that is different in kind is accepted', async () => {
-    const { client } = await h.signup('pw-change@example.com');
-    assert.equal((await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'password123' })).status, 400);
-    assert.equal((await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'short' })).status, 400);
-    assert.equal((await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'pw-change-is-my-pass' })).status, 400, 'contains the email name');
-    assert.equal((await client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword: 'blue lantern river 42' })).status, 200);
+    const { client, user } = await h.signup('pw-change@example.com');
+    const change = async (newPassword: string) => {
+      const sent = await client.post('/api/auth/password/send-otp', { currentPassword: PASSWORD });
+      assert.equal(sent.status, 200);
+      const codes = h.brevoCodes('pw-change@example.com', user.phone);
+      return client.post('/api/auth/password', { currentPassword: PASSWORD, newPassword, challengeId: sent.body.challengeId, ...codes });
+    };
+    assert.equal((await change('password123')).status, 400);
+    assert.equal((await change('short')).status, 400);
+    assert.equal((await change('pw-change-is-my-pass')).status, 400, 'contains the email name');
+    assert.equal((await change('blue lantern river 42')).status, 200);
   });
 
   it('is stored as a salted scrypt hash, never as the password', async () => {

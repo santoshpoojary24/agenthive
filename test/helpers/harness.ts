@@ -70,6 +70,10 @@ export interface Harness {
   client: () => Client;
   /** Sign up a fresh user and return a signed-in client. */
   signup: (email?: string, name?: string) => Promise<{ client: Client; user: any }>;
+  signupOtp: (client: Client, email: string, phone?: string, invite?: string) => Promise<{ challengeId: string; emailCode: string }>;
+  phoneSetupOtp: (client: Client, email: string, phone?: string, currentPassword?: string) => Promise<{ challengeId: string; emailCode: string }>;
+  passwordOtp: (client: Client, email: string, phone?: string, currentPassword?: string) => Promise<{ challengeId: string; emailCode: string }>;
+  brevoCodes: (email: string, phone?: string) => { emailCode: string };
   /** Sign up + create a workspace (and give it an AI key). */
   workspace: (opts?: { name?: string; email?: string }) => Promise<{ client: Client; user: any; wid: string; w: (p: string) => string }>;
   waitFor: <T>(fn: () => T | undefined | null | false | Promise<T | undefined | null | false>, what: string, timeoutMs?: number) => Promise<T>;
@@ -89,16 +93,29 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
     allowPrivateNetwork: true,
     allowSignup: true,
     signupRatePerHour: 100_000,
+    loginRatePer15Min: 100_000,
+    twoFactorRatePer15Min: 100_000,
+    otpSendRatePer15Min: 100_000,
     publicBookingRatePerHour: 100_000,
-    endpoints: world.endpoints(),
+    brevo: { apiKey: 'test-brevo-key', senderEmail: 'noreply@example.com', senderName: 'AgentHive Test', smsSender: 'AGENTHIVE' },
     platform: { 'meta.app_secret': META_APP_SECRET },
     gemini: { apiKey: 'test-key-not-used', models: { smart: 'gemini-4-argon', balanced: 'gemini-3.8-flash', economy: 'gemini-3.5-flash-lite' }, fallbackModels: ['gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'], embeddingModel: 'x', liveModel: 'gemini-3.8-live', videoModel: 'gemini-omni-1.1-flash', liveUrl: live.url() },
     ...opts.overrides,
+    endpoints: { ...world.endpoints(), ...(opts.overrides?.endpoints ?? {}) },
   });
+  const fetcher: Fetcher | undefined = opts.fetcher
+    ? (input, init) => {
+        const requestUrl = input instanceof Request ? input.url : String(input);
+        const request = new URL(requestUrl);
+        const brevoBase = new URL(config.endpoints.brevoApi);
+        if (request.origin === brevoBase.origin && request.pathname.startsWith(`${brevoBase.pathname}/`)) return globalThis.fetch(input, init);
+        return opts.fetcher!(input, init);
+      }
+    : undefined;
   const svc = createServices(config, {
     // realGemini: use the real Gemini client, pointed at the fake Google server, so the fallback logic runs for real.
     llmFactory: opts.realGemini || opts.realProviders ? undefined : (key) => (key ? llm : null),
-    fetcher: opts.fetcher,
+    fetcher,
     log: createLogger({ silent: true }),
     schedulerTickMs: opts.schedulerTickMs ?? 60_000,
     queuePollMs: 50,
@@ -113,9 +130,34 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
   svc.start();
 
   const client = () => new Client(baseUrl);
-  const signup = async (email = `user${++seq}@example.com`, name = 'Test User') => {
+  const brevoCodes = (email: string, _phone?: string) => {
+    const emailDelivery = world.to('brevo', '/smtp/email').reverse().find((call) => call.body?.to?.[0]?.email === email.toLowerCase());
+    const emailCode = String(emailDelivery?.body?.textContent ?? '').match(/\b\d{6}\b/)?.[0];
+    if (!emailCode) throw new Error('test Brevo fake did not capture verification code');
+    return { emailCode };
+  };
+  const signupOtp = async (c: Client, email: string, phone?: string, invite?: string) => {
+    const sent = await c.post('/api/auth/signup/send-otp', { email, ...(phone ? { phone } : {}), invite });
+    if (sent.status !== 200) throw new Error(`signup OTP send failed: ${JSON.stringify(sent.body)}`);
+    return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
+  };
+  const phoneSetupOtp = async (c: Client, email: string, phone?: string, currentPassword?: string) => {
+    const sent = await c.post('/api/auth/phone/send-otp', { ...(phone ? { phone } : {}), currentPassword });
+    if (sent.status !== 200) throw new Error(`phone verification OTP send failed: ${JSON.stringify(sent.body)}`);
+    return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
+  };
+  const passwordOtp = async (c: Client, email: string, phone?: string, currentPassword?: string) => {
+    const sent = await c.post('/api/auth/password/send-otp', { currentPassword });
+    if (sent.status !== 200) throw new Error(`password OTP send failed: ${JSON.stringify(sent.body)}`);
+    return { challengeId: sent.body.challengeId as string, ...brevoCodes(email, phone) };
+  };
+  const signup = async (email?: string, name = 'Test User') => {
+    const userNo = ++seq;
+    email ??= `user${userNo}@example.com`;
     const c = client();
-    const r = await c.post('/api/auth/signup', { email, password: 'a-very-good-password', name });
+    const phone = `+1555${String(userNo).padStart(7, '0')}`;
+    const otp = await signupOtp(c, email, phone);
+    const r = await c.post('/api/auth/signup', { email, phone, password: 'a-very-good-password', name, ...otp });
     if (r.status !== 201) throw new Error(`signup failed: ${JSON.stringify(r.body)}`);
     return { client: c, user: r.body.user };
   };
@@ -144,6 +186,10 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
     baseUrl,
     client,
     signup,
+    signupOtp,
+    phoneSetupOtp,
+    passwordOtp,
+    brevoCodes,
     workspace,
     waitFor,
     idle: () => svc.queue.idle(15_000),

@@ -75,7 +75,11 @@ await step('first person signs up and creates a workspace', async () => {
   await page.getByLabel('Email').fill('asha@acme.test');
   await page.getByLabel('Password').fill('a-very-good-password');
   await page.getByLabel(/18\+ years old/i).check();
-  await page.getByRole('button', { name: 'Create admin account' }).click();
+  await page.getByRole('button', { name: 'Send verification code' }).click();
+  const signupEmailCode = String(h.world.to('brevo', '/smtp/email').find((r) => r.body?.to?.[0]?.email === 'asha@acme.test')?.body?.textContent ?? '').match(/\b\d{6}\b/)?.[0];
+  assert.ok(signupEmailCode, 'verification code was sent by the test Brevo provider');
+  await page.getByLabel('Email verification code').fill(signupEmailCode);
+  await page.getByRole('button', { name: 'Verify and create admin account' }).click();
   await page.waitForURL(/welcome/);
   await page.getByLabel('Business name').fill('Acme Candles');
   await page.getByLabel(/What do you sell/).fill('We make hand-poured soy candles and ship across India.');
@@ -574,7 +578,11 @@ await step('the invited teammate joins from the link in their own browser and se
     await p2.getByLabel('Your name').fill('Ravi Menon');
     await p2.getByLabel('Password').fill('ravi-has-a-password');
     await p2.getByLabel(/18\+ years old/i).check();
-    await p2.getByRole('button', { name: /Create|Join|Accept/ }).first().click();
+    await p2.getByRole('button', { name: 'Send verification code' }).click();
+    const emailCode = String(h.world.to('brevo', '/smtp/email').find((r) => r.body?.to?.[0]?.email === 'ravi@acme.test')?.body?.textContent ?? '').match(/\b\d{6}\b/)?.[0];
+    assert.ok(emailCode, 'invite verification code was sent by the test Brevo provider');
+    await p2.getByLabel('Email verification code').fill(emailCode);
+    await p2.getByRole('button', { name: 'Verify and create account' }).click();
     await p2.waitForURL(/\/w\//);
     await p2.getByText('Acme Candle Co').first().waitFor();
     // a plain member cannot change settings
@@ -1936,7 +1944,11 @@ await step('privacy & consent gating: rejecting non-essential cookies blocks loc
     await gp.getByLabel('Email').fill('e2e-privacy@acme.test');
     await gp.getByLabel('Password').fill('purple-mango-candle-88');
     await gp.getByLabel(/18\+ years old/i).check();
-    await gp.getByRole('button', { name: 'Create account' }).click();
+    await gp.getByRole('button', { name: 'Send verification code' }).click();
+    const emailCode = String(h.world.to('brevo', '/smtp/email').find((r) => r.body?.to?.[0]?.email === 'e2e-privacy@acme.test')?.body?.textContent ?? '').match(/\b\d{6}\b/)?.[0];
+    assert.ok(emailCode, 'verification code was sent by the test Brevo provider');
+    await gp.getByLabel('Email verification code').fill(emailCode);
+    await gp.getByRole('button', { name: 'Verify and create account' }).click();
     await gp.waitForURL(/welcome/);
     await gp.getByLabel('Business name').fill('Temp Delete Co');
     await gp.getByLabel(/What do you sell/).fill('Temporary workspace for account deletion test.');

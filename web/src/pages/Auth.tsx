@@ -240,6 +240,9 @@ export function Signup() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [challengeId, setChallengeId] = useState('');
+  const [emailCode, setEmailCode] = useState('');
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [prefAnalyticsOptIn, setPrefAnalyticsOptIn] = useState(false);
   const [commsOptIn, setCommsOptIn] = useState(false);
@@ -256,31 +259,50 @@ export function Signup() {
   const first = cfg.data?.firstRun;
   const closed = cfg.data && !cfg.data.signupOpen && !invite;
 
+  const sendCode = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const receipt = await api.post<{ challengeId: string; maskedEmail: string }>('/auth/signup/send-otp', { email, invite });
+      setChallengeId(receipt.challengeId);
+      setSentTo(receipt.maskedEmail);
+      setEmailCode('');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!consentAccepted) {
       setError('Please tick the DPDP Act 2023 consent box above before creating your account.');
       return;
     }
+    if (!challengeId) {
+      await sendCode();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      after(
-        await api.post('/auth/signup', {
-          name,
-          email,
-          password,
-          invite,
-          consentAccepted,
-          consentLanguage: 'en',
-          consentPurposes: {
-            preferences: prefAnalyticsOptIn,
-            analytics: prefAnalyticsOptIn,
-            ai_processing: false,
-            communications: commsOptIn,
-          },
-        }),
-      );
+      after(await api.post('/auth/signup', {
+        name,
+        email,
+        password,
+        invite,
+        challengeId,
+        emailCode,
+        consentAccepted,
+        consentLanguage: 'en',
+        consentPurposes: {
+          preferences: prefAnalyticsOptIn,
+          analytics: prefAnalyticsOptIn,
+          ai_processing: false,
+          communications: commsOptIn,
+        },
+      }));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -300,23 +322,42 @@ export function Signup() {
       footer={!first ? <>Already have an account? <Link className="font-medium text-brand hover:underline" to={`/login${sp.toString() ? `?${sp}` : ''}`}>Sign in</Link></> : undefined}
     >
       {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
-      {cfg.data?.googleLogin && (
+      {!challengeId && cfg.data?.googleLogin && (
         <>
           <GoogleButton next={invite ? `/invite/${invite}` : '/'} />
           <OrDivider />
         </>
       )}
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Your name">
-          <Input autoComplete="name" required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Asha Rao" />
-        </Field>
-        <Field label="Email">
-          <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} readOnly={!!inviteEmail} placeholder="you@business.com" />
-        </Field>
-        <Field label="Password" hint="At least 10 characters. A few random words work well.">
-          <Input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
-        <div className="space-y-2">
+        {!challengeId ? (
+          <>
+            <Field label="Your name">
+              <Input autoComplete="name" required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Asha Rao" />
+            </Field>
+            <Field label="Email">
+              <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} readOnly={!!inviteEmail} placeholder="you@business.com" />
+            </Field>
+            <Field label="Password" hint="At least 10 characters. A few random words work well.">
+              <Input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          </>
+        ) : (
+          <>
+            <Notice tone="ok">We sent a verification code to {sentTo}.</Notice>
+            <Field label="Email verification code">
+              <Input inputMode="numeric" autoComplete="one-time-code" required maxLength={6} pattern="[0-9]{6}" value={emailCode} onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+            </Field>
+            <div className="flex justify-between text-sm">
+              <button type="button" className="font-medium text-brand hover:underline" onClick={() => { setChallengeId(''); setEmailCode(''); setSentTo(null); }}>
+                Change details
+              </button>
+              <button type="button" className="font-medium text-brand hover:underline" disabled={busy} onClick={() => void sendCode()}>
+                Send new code
+              </button>
+            </div>
+          </>
+        )}
+        {!challengeId && <div className="space-y-2">
           <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel2 p-3 text-xs leading-relaxed text-muted">
             <input
               type="checkbox"
@@ -351,9 +392,9 @@ export function Signup() {
             />
             <span>Optional: receive product updates &amp; service notifications.</span>
           </label>
-        </div>
+        </div>}
         <Button type="submit" variant="primary" className="w-full" loading={busy}>
-          {first ? 'Create admin account' : 'Create account'}
+          {!challengeId ? 'Send verification code' : first ? 'Verify and create admin account' : 'Verify and create account'}
         </Button>
       </form>
     </AuthFrame>

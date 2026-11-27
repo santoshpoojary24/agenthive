@@ -7,6 +7,10 @@ export interface User {
   hasPassword: boolean;
   twoFactor?: boolean;
   sessionId?: string;
+  emailVerified?: boolean;
+  phone?: string | null;
+  phoneVerified?: boolean;
+  requiresPhoneVerification?: boolean;
 }
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export interface Workspace {

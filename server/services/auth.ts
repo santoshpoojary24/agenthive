@@ -25,6 +25,9 @@ export interface UserRow {
   totp_last_step: number;
   password_changed_at: string | null;
   email_verified_at: string | null;
+  phone: string | null;
+  phone_verified_at: string | null;
+  phone_verification_required: number;
 }
 
 export interface SessionUser {
@@ -35,6 +38,10 @@ export interface SessionUser {
   isPlatformAdmin: boolean;
   hasPassword: boolean;
   twoFactor: boolean;
+  emailVerified: boolean;
+  phone: string | null;
+  phoneVerified: boolean;
+  requiresPhoneVerification: boolean;
   sessionId: string;
 }
 
@@ -43,7 +50,19 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DUMMY_HASH = 'scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 export function publicUser(u: UserRow) {
-  return { id: u.id, email: u.email, name: u.name, avatarUrl: u.avatar_url, isPlatformAdmin: Boolean(u.is_platform_admin), hasPassword: Boolean(u.password_hash), twoFactor: Boolean(u.totp_enabled_at) };
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    avatarUrl: u.avatar_url,
+    isPlatformAdmin: Boolean(u.is_platform_admin),
+    hasPassword: Boolean(u.password_hash),
+    twoFactor: Boolean(u.totp_enabled_at),
+    emailVerified: Boolean(u.email_verified_at),
+    phone: u.phone,
+    phoneVerified: Boolean(u.phone_verified_at),
+    requiresPhoneVerification: Boolean(u.phone_verification_required && !u.phone_verified_at),
+  };
 }
 
 export class AuthService {
@@ -74,8 +93,13 @@ export class AuthService {
     }
   }
 
-  async signup(input: { email: string; password: string; name: string; inviteEmail?: string }): Promise<UserRow> {
+  validateSignupCredentials(email: string, password: string, name: string): void {
+    this.validateCredentials(email.trim().toLowerCase(), password, name.trim());
+  }
+
+  async signup(input: { email: string; phone?: string; password: string; name: string; inviteEmail?: string }): Promise<UserRow> {
     const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim() || null;
     const name = input.name.trim().slice(0, 100);
     this.validateCredentials(email, input.password, name);
     const invited = input.inviteEmail && input.inviteEmail.toLowerCase() === email;
@@ -85,7 +109,21 @@ export class AuthService {
     const id = newId('usr');
     const first = this.userCount() === 0;
     try {
-      this.db.run('INSERT INTO users (id, email, name, password_hash, is_platform_admin, created_at, last_login_at, password_changed_at) VALUES (?,?,?,?,?,?,?,?)', id, email, name, hash, first ? 1 : 0, nowIso(), nowIso(), nowIso());
+      const verifiedAt = nowIso();
+      this.db.run(
+        'INSERT INTO users (id, email, name, phone, phone_verified_at, email_verified_at, password_hash, is_platform_admin, created_at, last_login_at, password_changed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id,
+        email,
+        name,
+        phone,
+        null,
+        verifiedAt,
+        hash,
+        first ? 1 : 0,
+        verifiedAt,
+        verifiedAt,
+        verifiedAt,
+      );
     } catch (e) {
       if (/UNIQUE/i.test(String((e as Error).message))) throw conflict('An account with this email already exists. Try signing in.');
       throw e;
@@ -137,13 +175,13 @@ export class AuthService {
     const bySub = this.db.get<UserRow>('SELECT * FROM users WHERE google_sub = ?', identity.sub);
     const byEmail = bySub ? undefined : this.db.get<UserRow>('SELECT * FROM users WHERE email = ?', email);
     if (bySub) {
-      this.db.run('UPDATE users SET avatar_url = COALESCE(avatar_url, ?), last_login_at = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?', identity.picture ?? null, nowIso(), nowIso(), bySub.id);
+      this.db.run('UPDATE users SET avatar_url = COALESCE(avatar_url, ?), last_login_at = ?, email_verified_at = COALESCE(email_verified_at, ?), phone_verification_required = 0 WHERE id = ?', identity.picture ?? null, nowIso(), nowIso(), bySub.id);
       return this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', bySub.id)!;
     }
     if (byEmail) {
       if (byEmail.google_sub) throw new AppError(403, 'google_mismatch', 'This email is already linked to a different Google account.');
       this.db.tx(() => {
-        this.db.run('UPDATE users SET google_sub = ?, email_verified_at = ?, password_hash = NULL, password_changed_at = NULL, totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0, avatar_url = COALESCE(avatar_url, ?), last_login_at = ? WHERE id = ?', identity.sub, nowIso(), identity.picture ?? null, nowIso(), byEmail.id);
+        this.db.run('UPDATE users SET google_sub = ?, email_verified_at = ?, phone_verification_required = 0, password_hash = NULL, password_changed_at = NULL, totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0, avatar_url = COALESCE(avatar_url, ?), last_login_at = ? WHERE id = ?', identity.sub, nowIso(), identity.picture ?? null, nowIso(), byEmail.id);
         this.db.run('DELETE FROM sessions WHERE user_id = ?', byEmail.id);
         this.db.run('DELETE FROM recovery_codes WHERE user_id = ?', byEmail.id);
         this.db.run('DELETE FROM login_challenges WHERE user_id = ?', byEmail.id);
@@ -155,7 +193,7 @@ export class AuthService {
     if (!this.signupOpen() && !invited) throw new AppError(403, 'signup_closed', 'Sign-ups are closed on this server. Ask an admin for an invite.');
     const id = newId('usr');
     const first = this.userCount() === 0;
-    this.db.run('INSERT INTO users (id, email, name, google_sub, avatar_url, is_platform_admin, created_at, last_login_at, email_verified_at) VALUES (?,?,?,?,?,?,?,?,?)', id, email, (identity.name || email.split('@')[0]).slice(0, 100), identity.sub, identity.picture ?? null, first ? 1 : 0, nowIso(), nowIso(), nowIso());
+    this.db.run('INSERT INTO users (id, email, name, google_sub, avatar_url, is_platform_admin, created_at, last_login_at, email_verified_at, phone_verification_required) VALUES (?,?,?,?,?,?,?,?,?,0)', id, email, (identity.name || email.split('@')[0]).slice(0, 100), identity.sub, identity.picture ?? null, first ? 1 : 0, nowIso(), nowIso(), nowIso());
     const u = this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', id)!;
     this.audit.log({ actor: { type: 'user', id, name: u.name }, action: 'user.signup', target: { type: 'user', id }, detail: { via: 'google', firstUser: first } });
     return u;
@@ -238,6 +276,52 @@ export class AuthService {
     this.audit.log({ actor: { type: 'user', id: userId, name: u.name }, action: 'user.password_changed', target: { type: 'user', id: userId } });
   }
 
+  async validatePasswordChange(userId: string, current: string | undefined, next: string): Promise<void> {
+    const u = this.getUser(userId);
+    if (!u) throw unauthorized();
+    const key = LoginGuard.key('mfa', userId);
+    const wait = this.guard.lockedFor([key]);
+    if (wait) throw tooMany(`Too many wrong attempts. Try again in about ${minutesWord(wait)}.`);
+    if (u.password_hash && (!current || !(await verifyPassword(current, u.password_hash)))) {
+      this.guard.fail(key, PER_ACCOUNT);
+      throw new AppError(400, 'wrong_password', 'Your current password is not correct.');
+    }
+    this.guard.clear(key);
+    const problem = checkPassword(next, { email: u.email, name: u.name });
+    if (problem) throw badRequest(problem);
+  }
+
+  getUser(userId: string): UserRow | undefined {
+    return this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', userId);
+  }
+
+  async verifyCurrentPassword(userId: string, current: string | undefined): Promise<void> {
+    const u = this.getUser(userId);
+    if (!u) throw unauthorized();
+    const key = LoginGuard.key('mfa', userId);
+    const wait = this.guard.lockedFor([key]);
+    if (wait) throw tooMany(`Too many wrong attempts. Try again in about ${minutesWord(wait)}.`);
+    if (u.password_hash && (!current || !(await verifyPassword(current, u.password_hash)))) {
+      this.guard.fail(key, PER_ACCOUNT);
+      throw new AppError(400, 'wrong_password', 'Your current password is not correct.');
+    }
+    this.guard.clear(key);
+  }
+
+  updateVerifiedContacts(userId: string, phone?: string): void {
+    const u = this.getUser(userId);
+    if (!u) throw unauthorized();
+    const verifiedAt = nowIso();
+    const cleanPhone = phone?.trim() || null;
+    this.db.run(
+      'UPDATE users SET phone = COALESCE(?, phone), email_verified_at = COALESCE(email_verified_at, ?), phone_verification_required = 0 WHERE id = ?',
+      cleanPhone,
+      verifiedAt,
+      userId,
+    );
+    this.audit.log({ actor: { type: 'user', id: userId, name: u.name }, action: 'user.email_verified', target: { type: 'user', id: userId } });
+  }
+
   updateProfile(userId: string, patch: { name?: string }) {
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw badRequest('Enter your name.');
@@ -249,6 +333,9 @@ export class AuthService {
   pruneSessions(): number {
     const now = nowIso();
     this.db.run('DELETE FROM login_challenges WHERE expires_at < ?', now);
+    const otpCutoff = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    this.db.run('DELETE FROM auth_otp_challenges WHERE created_at < ?', otpCutoff);
+    this.db.run('DELETE FROM auth_otp_send_limits WHERE window_started_at < ?', otpCutoff);
     this.guard.prune();
     return this.db.run('DELETE FROM sessions WHERE expires_at < ? OR created_at < ?', now, new Date(Date.now() - ABSOLUTE_SESSION_DAYS * 86400_000).toISOString()).changes as number;
   }
