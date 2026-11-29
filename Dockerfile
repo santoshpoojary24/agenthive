@@ -12,6 +12,7 @@ COPY tsconfig.json vite.config.ts ./
 COPY shared ./shared
 COPY server ./server
 COPY web ./web
+COPY scripts ./scripts
 RUN npm run build
 
 # ---- runtime: production dependencies + compiled output only ----
