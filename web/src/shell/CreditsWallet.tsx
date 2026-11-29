@@ -68,7 +68,7 @@ export function CreditsWallet() {
   const { api, can, wid } = useWs();
   const { user } = useSession();
   const queryClient = useQueryClient();
-  const wallet = useWQuery<WalletData>('/credits', { poll: 2000 });
+  const wallet = useWQuery<WalletData>('/credits', { poll: 20_000 });
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('500');
   const [paying, setPaying] = useState(false);

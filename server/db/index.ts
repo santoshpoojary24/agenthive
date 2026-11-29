@@ -160,6 +160,12 @@ export class Db {
   private workerPort?: MessagePort;
   private workerState?: Int32Array;
   private workerSeq = 0;
+  /** Running totals, so the request log can show how much of a slow request was spent waiting on the database. */
+  private queryCount = 0;
+  private queryMs = 0;
+  /** Goes up on every write. Cached reads stay valid only while it has not moved. */
+  private writes = 0;
+  private memoStore = new Map<string, { version: number; at: number; value: unknown }>();
 
   constructor(file: string, databaseUrl?: string) {
     if (databaseUrl) {
@@ -217,31 +223,73 @@ export class Db {
   }
 
   get<T = Record<string, unknown>>(sql: string, ...params: Param[]): T | undefined {
-    if (this.kind === 'postgres') {
-      const result = this.query(sql, params);
-      return result.rows?.[0] as T | undefined;
-    }
-    return this.stmt(sql).get(...params.map(norm)) as T | undefined;
+    return this.timed(() => {
+      if (this.kind === 'postgres') {
+        const result = this.query(sql, params);
+        return result.rows?.[0] as T | undefined;
+      }
+      return this.stmt(sql).get(...params.map(norm)) as T | undefined;
+    });
   }
   all<T = Record<string, unknown>>(sql: string, ...params: Param[]): T[] {
-    if (this.kind === 'postgres') return (this.query(sql, params).rows ?? []) as T[];
-    return this.stmt(sql).all(...params.map(norm)) as T[];
+    return this.timed(() => {
+      if (this.kind === 'postgres') return (this.query(sql, params).rows ?? []) as T[];
+      return this.stmt(sql).all(...params.map(norm)) as T[];
+    });
   }
   run(sql: string, ...params: Param[]): { changes: number; lastInsertRowid: number | bigint } {
-    if (this.kind === 'postgres') {
-      const result = this.query(sql, params);
-      const id = result.rows?.[0]?.id;
-      return { changes: result.rowCount ?? 0, lastInsertRowid: typeof id === 'number' || typeof id === 'bigint' ? id : 0 };
-    }
-    const r = this.stmt(sql).run(...params.map(norm));
-    return { changes: Number(r.changes), lastInsertRowid: r.lastInsertRowid };
+    this.writes++;
+    return this.timed(() => {
+      if (this.kind === 'postgres') {
+        const result = this.query(sql, params);
+        const id = result.rows?.[0]?.id;
+        return { changes: result.rowCount ?? 0, lastInsertRowid: typeof id === 'number' || typeof id === 'bigint' ? id : 0 };
+      }
+      const r = this.stmt(sql).run(...params.map(norm));
+      return { changes: Number(r.changes), lastInsertRowid: r.lastInsertRowid };
+    });
   }
   exec(sql: string): void {
-    if (this.kind === 'postgres') {
-      this.query(sql, []);
-      return;
+    // Opening or closing a transaction changes nothing by itself; the writes inside it are counted where they happen.
+    if (!/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(sql)) this.writes++;
+    this.timed(() => {
+      if (this.kind === 'postgres') {
+        this.query(sql, []);
+        return;
+      }
+      this.raw!.exec(sql);
+    });
+  }
+
+  private timed<T>(fn: () => T): T {
+    const t = performance.now();
+    try {
+      return fn();
+    } finally {
+      this.queryCount++;
+      this.queryMs += performance.now() - t;
     }
-    this.raw!.exec(sql);
+  }
+
+  /** Totals since start. Subtract two readings to see what one request cost. */
+  stats(): { queries: number; ms: number } {
+    return { queries: this.queryCount, ms: this.queryMs };
+  }
+
+  /**
+   * Returns a remembered answer for `key` while nothing has been written to the database since it was computed and it is
+   * younger than `maxAgeMs`; otherwise runs `compute`. For read-only summaries that screens refresh every few seconds,
+   * so a quiet system costs no queries at all and a busy one is never shown stale data for more than a moment.
+   */
+  memo<T>(key: string, maxAgeMs: number, compute: () => T): T {
+    const hit = this.memoStore.get(key);
+    const now = Date.now();
+    if (hit && hit.version === this.writes && now - hit.at < maxAgeMs) return hit.value as T;
+    const version = this.writes;
+    const value = compute();
+    if (this.memoStore.size > 2000) this.memoStore.clear();
+    this.memoStore.set(key, { version, at: now, value });
+    return value;
   }
 
   private query(sql: string, params: Param[]) {

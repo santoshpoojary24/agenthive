@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx --watch server/index.ts",
-    "build": "vite build && esbuild server/index.ts server/db/postgres-worker.ts server/cli/backup.ts server/cli/account.ts server/cli/migrate-supabase.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outdir=dist/server --entry-names=[name]",
+    "build": "vite build && esbuild server/index.ts server/db/postgres-worker.ts server/cli/backup.ts server/cli/account.ts server/cli/migrate-supabase.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outdir=dist/server --entry-names=[name] && node scripts/precompress.mjs dist/web",
     "start": "node --env-file-if-exists=.env dist/server/index.js",
     "start:tsx": "tsx server/index.ts",
     "migrate:supabase": "tsx server/cli/migrate-supabase.ts",
@@ -34,6 +34,7 @@
     "@tanstack/react-query": "^5.90.0",
     "@xyflow/react": "^12.8.0",
     "clsx": "^2.1.1",
+    "compression": "^1.8.1",
     "express": "^4.21.2",
     "helmet": "^8.1.0",
     "lucide-react": "^0.546.0",
@@ -46,6 +47,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",
+    "@types/compression": "^1.8.1",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.15.5",

@@ -1,3 +1,5 @@
+import compression from 'compression';
+import { servePrecompressed } from './precompressed.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -71,13 +73,22 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
     next();
   });
 
+  // Text answers (pages, scripts, JSON) are compressed: far less to download on a slow phone connection.
+  app.use(compression({ threshold: 1024 }));
+
   app.use((req, res, next) => {
     req.rid = (req.headers['x-request-id'] as string)?.slice(0, 64) || newId('req', 10);
     res.setHeader('x-request-id', req.rid);
     const start = Date.now();
+    const dbBefore = svc.db.stats();
     res.on('finish', () => {
       if (req.path === '/healthz' || req.path === '/readyz' || /\.(js|css|svg|png|ico|woff2?)$/.test(req.path)) return;
-      log.info('http', { rid: req.rid, method: req.method, path: maskPath(req.originalUrl), status: res.statusCode, ms: Date.now() - start, user: req.user?.id });
+      const ms = Date.now() - start;
+      const dbAfter = svc.db.stats();
+      const fields = { rid: req.rid, method: req.method, path: maskPath(req.originalUrl), status: res.statusCode, ms, dbQueries: dbAfter.queries - dbBefore.queries, dbMs: Math.round(dbAfter.ms - dbBefore.ms), user: req.user?.id };
+      // A request that takes over 1.5 seconds is called out, with how much of it was the database, so a slow page can be traced.
+      if (ms > 1500) log.warn('slow request', fields);
+      else log.info('http', fields);
     });
     next();
   });
@@ -185,6 +196,7 @@ export function createApp(svc: Services, opts: { webRoot?: string } = {}): expre
       res.type('application/manifest+json');
       res.sendFile(path.join(webRoot, 'manifest.webmanifest'));
     });
+    app.use('/assets', servePrecompressed(path.join(webRoot, 'assets'), 'public, max-age=31536000, immutable'));
     app.use('/assets', express.static(path.join(webRoot, 'assets'), { immutable: true, maxAge: '1y', fallthrough: true }));
     app.use(express.static(webRoot, { index: false, maxAge: '1h' }));
     // The booking page is the one page meant to be shown inside other websites. Only the sites the owner listed (or any site, when

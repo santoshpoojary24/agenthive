@@ -135,8 +135,8 @@ await step('connects Instagram by pasting a token (and a wrong token is explaine
   // the guide answers the questions people actually have
   await dlg.getByText('Private or personal account?').waitFor();
   await dlg.getByText(/will not ask for your Instagram password/).waitFor();
-  await dlg.getByText('No webhook, tunnel or public address needed').waitFor();
-  await dlg.getByText('Generate token', { exact: false }).first().waitFor();
+  await dlg.getByText('Polling or instant delivery').waitFor();
+  await dlg.getByText('Generate access tokens', { exact: false }).first().waitFor();
   await dlg.getByText('If something goes wrong').click();
   await dlg.getByText(/make this change at the moment/).waitFor();
   await snap('24b-connect-instagram-guide');
@@ -144,7 +144,7 @@ await step('connects Instagram by pasting a token (and a wrong token is explaine
   // an email in the token box is explained instead of being sent to Instagram
   await token.fill('asha@acme.test');
   await page.getByRole('dialog').getByRole('button', { name: 'Connect Instagram' }).click();
-  await page.getByRole('dialog').getByText(/not your email or password/).waitFor();
+  await page.getByRole('dialog').getByText(/not an email or password/).waitFor();
   await token.fill('nope');
   await page.getByRole('dialog').getByRole('button', { name: 'Connect Instagram' }).click();
   await page.getByRole('dialog').getByText(/token|access/i).last().waitFor();
@@ -832,11 +832,11 @@ await step('an angry customer jumps the queue, and Settings → Features lets th
   await row.getByText(/Urgent|Important|Upset/).first().waitFor();
   await snap('72-inbox-priority');
   await page.goto(`${base}/settings/features`);
-  await page.getByLabel('Nudge me after (minutes)').fill('20');
+  await page.getByLabel('Remind me after (minutes)').fill('20');
   await page.getByRole('button', { name: 'Save', exact: true }).first().click();
   await page.getByText('Saved.').first().waitFor();
   await page.reload();
-  assert.equal(await page.getByLabel('Nudge me after (minutes)').inputValue(), '20');
+  assert.equal(await page.getByLabel('Remind me after (minutes)').inputValue(), '20');
   await snap('73-settings-features');
 });
 
@@ -1194,6 +1194,11 @@ await step('the app can be installed: manifest and service worker are served, an
 
 await step('Settings → AI supports real-time quota, external keys, and Playground buttons', async () => {
   await page.goto(`${base}/settings/ai`);
+  // The developer tools are tucked away: the simple choice comes first and Advanced is closed until asked for.
+  await page.getByRole('heading', { name: 'How much should your AI think?' }).waitFor();
+  assert.equal(await page.getByTestId('ai-realtime-quota').count(), 0, 'provider quota is not shown until Advanced is opened');
+  assert.equal(await page.getByRole('heading', { name: 'API Key & Model Playground' }).count(), 0);
+  await page.getByRole('button', { name: /^Advanced/ }).click();
   await page.getByTestId('ai-realtime-quota').waitFor();
   // Real-time refresh button works
   await page.getByRole('button', { name: 'Refresh' }).click();

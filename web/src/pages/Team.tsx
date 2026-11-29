@@ -187,7 +187,7 @@ function PacksModal({ open, onClose }: { open: boolean; onClose: () => void }) {
 export default function Team() {
   const { to, can } = useWs();
   const [sp, setSp] = useSearchParams();
-  const q = useWQuery<{ agents: Agent[] }>('/agents', { poll: 8000 });
+  const q = useWQuery<{ agents: Agent[] }>('/agents', { poll: 15_000 });
   const hireOpen = sp.get('hire') === '1';
   const setHire = (v: boolean) => {
     const n = new URLSearchParams(sp);

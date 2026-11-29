@@ -9,7 +9,7 @@ This document provides a complete, production-ready reference for all environmen
 ### 🔴 Critical & Required (Production)
 | Variable | Example Value | Description |
 |---|---|---|
-| `APP_SECRET` | `<random value, see below>` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
+| `APP_SECRET` | `<generate-a-new-random-secret>` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
 | `APP_URL` | `https://agenthive-dy89.onrender.com` | Public base URL without trailing slash. Used for OAuth redirects and webhook routing. |
 | `NODE_ENV` | `production` | Enforces production security headers, HTTPS cookie flags, and strict error handling. |
 
@@ -20,6 +20,7 @@ This document provides a complete, production-ready reference for all environmen
 | `HOST` | `0.0.0.0` | Network binding interface. |
 | `DATA_DIR` | `./data` (or `/data` in Docker) | Directory where the SQLite database (`agenthive.db`), backups, and uploaded media reside. |
 | `TRUST_PROXY` | `true` | Must be `true` behind reverse proxies (Render, Cloudflare, Caddy, NGINX) to trust `X-Forwarded-*` headers. |
+| `KEEP_AWAKE` | *(automatic on Render)* | On Render the app requests its own public `/healthz` every 10 minutes so the free plan does not put it to sleep. `0` switches it off, `1` switches it on for another host (uses `APP_URL`). Optional: `KEEP_AWAKE_URL`, `KEEP_AWAKE_MINUTES` (1–14). See `docs/SPEED.md`. |
 | `ALLOW_SIGNUP` | `true` | When `false`, public sign-up is closed; new users must join via invitation link. |
 | `SESSION_TTL_DAYS` | `30` | Lifetime (in days) of user login session cookies. |
 | `COOKIE_SECURE` | auto (`true` if `APP_URL` has https) | Enforces the `Secure` attribute on cookies so they only transmit over HTTPS. |
@@ -41,9 +42,9 @@ NODE_ENV=production
 TRUST_PROXY=true
 ALLOW_SIGNUP=true
 APP_URL=https://agenthive-dy89.onrender.com
-APP_SECRET=<generate with: openssl rand -base64 48>
+APP_SECRET=<generate-a-new-random-secret>
 GOOGLE_CLIENT_ID=47286146441-ntothomc2euqch6aj313u21k8tdac8vv.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=<from Google Cloud Console → Credentials>
+GOOGLE_CLIENT_SECRET=<your-google-client-secret>
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 

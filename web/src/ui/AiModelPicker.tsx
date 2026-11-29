@@ -50,7 +50,7 @@ export function AiModelPicker({
   modelHint?: string;
 }) {
   const catalog = useAiModelCatalog();
-  const credits = useWQuery<{ balancePaise: number }>('/credits', { poll: 2000 });
+  const credits = useWQuery<{ balancePaise: number }>('/credits', { poll: 20_000 });
   const [customMode, setCustomMode] = useState(false);
   const providers = catalog.data?.providers ?? [];
   const selectedProvider = providers.find((p) => p.id === provider);

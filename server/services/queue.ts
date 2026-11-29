@@ -40,6 +40,8 @@ export class JobQueue {
   private stopping = false;
   private readonly workerId = newId('wrk', 8);
   private waiters: (() => void)[] = [];
+  /** While the queue is empty it does not look again until this time (enqueue() and finished jobs reset it). */
+  private sleepUntil = 0;
 
   constructor(
     private readonly db: Db,
@@ -77,6 +79,7 @@ export class JobQueue {
 
   /** Wake the loop right away (so triggers fire instantly instead of waiting for the next poll). */
   kick(): void {
+    this.sleepUntil = 0;
     if (this.stopping || !this.timer) return;
     setImmediate(() => void this.tick());
   }
@@ -93,11 +96,27 @@ export class JobQueue {
   recoverStale(olderThanMs = 10 * 60_000): number {
     const cutoff = new Date(Date.now() - olderThanMs).toISOString();
     const r = this.db.run(`UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL WHERE status = 'running' AND locked_at <= ?`, cutoff);
-    if (r.changes) this.log.warn('recovered stale jobs', { count: r.changes });
+    if (r.changes) {
+      this.log.warn('recovered stale jobs', { count: r.changes });
+      this.kick();
+    }
     return r.changes;
   }
 
   private claim(): JobRow | undefined {
+    // One cheap read first. An empty queue used to open a write transaction on every poll (and on a network database that
+    // is several blocking round trips, several times a second). Now an idle queue costs one query, and then rests.
+    const next = this.db.get<{ next: string | null }>(`SELECT MIN(run_at) AS next FROM jobs WHERE status = 'queued'`)?.next ?? null;
+    const idleMs = this.pollMs * 5;
+    if (!next) {
+      this.sleepUntil = Date.now() + idleMs;
+      return undefined;
+    }
+    const wait = new Date(next).getTime() - Date.now();
+    if (wait > 0) {
+      this.sleepUntil = Date.now() + Math.min(idleMs, wait);
+      return undefined;
+    }
     return this.db.tx(() => {
       const now = nowIso();
       const row = this.db.get<JobRow>(`SELECT * FROM jobs WHERE status = 'queued' AND run_at <= ? ORDER BY run_at, created_at LIMIT 1`, now);
@@ -108,7 +127,7 @@ export class JobQueue {
   }
 
   private async tick(): Promise<void> {
-    if (this.stopping) return;
+    if (this.stopping || Date.now() < this.sleepUntil) return;
     while (this.running < this.concurrency && !this.stopping) {
       const job = this.claim();
       if (!job) return;

@@ -64,6 +64,7 @@ Run it under systemd or similar so it restarts. `GET /healthz` is liveness, `GET
 ### Things to know about running it
 
 - **Database storage.** By default, data lives in a single SQLite file (`DATA_DIR`, default `./data`, `/data` in Docker). For a hosted Render deployment, set `SUPABASE_DB_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to use Supabase Postgres and private Supabase Storage instead. See [`docs/SUPABASE.md`](docs/SUPABASE.md) for setup and importing existing SQLite data. The desktop app and local development continue to use SQLite unless configured otherwise.
+- **Render's free plan sleeps after 15 quiet minutes.** On Render the app keeps itself awake by requesting its own `/healthz` page every 10 minutes (`KEEP_AWAKE=0` switches it off). It cannot wake a service that is already asleep, so also point a free uptime checker at `/healthz` every 5 minutes. The 750 free hours per month are shared by all free services in your workspace. Details and how to read the `slow request` log lines: [`docs/SPEED.md`](docs/SPEED.md).
 - **One instance.** Run one AgentHive server instance: its job queue and scheduler run inside the server process. A single small server comfortably handles a small business; it is not built for horizontal scaling.
 - **Back up** `agenthive.db` *and* `APP_SECRET`. Stored app logins are encrypted with `APP_SECRET` and are unreadable without it.
   ```bash

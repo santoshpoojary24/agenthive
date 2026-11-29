@@ -79,7 +79,7 @@ export function Home() {
   useAiModelCatalog(can('admin'));
   const [layout, setLayout] = useStoredState<Layout>(`ah.home.${wid}`, DEFAULT);
   const ov = useWQuery<Overview>('/overview', { poll: 10000 });
-  const agents = useWQuery<{ agents: Agent[] }>('/agents', { poll: 8000 });
+  const agents = useWQuery<{ agents: Agent[] }>('/agents', { poll: 15_000 });
 
   const order = useMemo(() => {
     const known = layout.order.filter((s) => s in SECTIONS);

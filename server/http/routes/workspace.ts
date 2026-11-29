@@ -46,12 +46,16 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     viewer,
     h(async (req, res) => {
       const id = req.ws!.id;
-      const counts = {
-        inboxUnread: svc.inbox.unreadCount(id),
-        approvalsPending: svc.approvals.pendingCount(id),
-        notificationsUnread: svc.notifications.unreadCount(id, req.user!.id),
-      };
-      res.json({ workspace: svc.workspaces.get(id, req.ws!.role), counts });
+      // Every open tab asks for this every few seconds. While nothing has changed it is answered from memory.
+      const body = svc.db.memo(`head:${id}:${req.user!.id}:${req.ws!.role}`, 5000, () => ({
+        workspace: svc.workspaces.get(id, req.ws!.role),
+        counts: {
+          inboxUnread: svc.inbox.unreadCount(id),
+          approvalsPending: svc.approvals.pendingCount(id),
+          notificationsUnread: svc.notifications.unreadCount(id, req.user!.id),
+        },
+      }));
+      res.json(body);
     }),
   );
 
@@ -221,37 +225,41 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     h(async (req, res) => {
       const id = req.ws!.id;
       const db = svc.db;
-      const today = new Date(Date.now() - 24 * 3600_000).toISOString();
-      const num = (sql: string, ...a: any[]) => db.get<{ n: number }>(sql, ...a)?.n ?? 0;
-      const agents = num('SELECT COUNT(*) AS n FROM agents WHERE workspace_id = ? AND is_manager = 0', id);
-      const connections = num('SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ?', id);
-      const docs = num('SELECT COUNT(*) AS n FROM knowledge_docs WHERE workspace_id = ?', id);
-      const activeAutomations = num(`SELECT COUNT(*) AS n FROM automations WHERE workspace_id = ? AND status = 'active'`, id);
-      const channels = num(`SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ? AND provider IN ('instagram','whatsapp','telegram')`, id);
-      const aiKey = svc.llm.isConfigured(id);
-      res.json({
-        setup: [
-          { key: 'ai', title: 'Connect your AI', hint: 'Add a Gemini API key so your team can think.', done: aiKey, to: 'settings/ai' },
-          { key: 'team', title: 'Hire your first AI employee', hint: 'Pick a role: support, sales, ops…', done: agents > 0, to: 'team' },
-          { key: 'knowledge', title: 'Teach them about your business', hint: 'Paste FAQs, prices and policies.', done: docs > 0, to: 'knowledge' },
-          { key: 'app', title: 'Connect an app', hint: 'Instagram, WhatsApp, Gmail…', done: connections > 0, to: 'apps' },
-          { key: 'automation', title: 'Turn on an automation', hint: 'e.g. AI replies to customer messages.', done: activeAutomations > 0, to: 'automations' },
-        ],
-        numbers: {
-          tasks24h: num('SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND created_at > ?', id, today),
-          repliesSent24h: num(`SELECT COUNT(*) AS n FROM messages WHERE workspace_id = ? AND direction = 'out' AND sender = 'agent' AND status = 'sent' AND created_at > ?`, id, today),
-          runs24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND created_at > ?`, id, today),
-          failedRuns24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND status = 'failed' AND created_at > ?`, id, today),
-          channels,
-          activeAutomations,
-        },
-        usage: svc.usage.summary(id),
-        pendingApprovals: svc.approvals.list(id, 'pending', 5),
-        recentTasks: svc.agents.listTasks(id, { limit: 8, forUserId: req.user!.id }),
-        recentConversations: svc.inbox.list(id, { limit: 6 }),
-        runs: svc.automations.listRuns(id, { limit: 6 }),
-        ai: { configured: aiKey, source: svc.llm.keySource(id) },
-      });
+      // The Home screen refreshes this every few seconds; unchanged data is answered from memory.
+      const compute = () => {
+        const today = new Date(Date.now() - 24 * 3600_000).toISOString();
+        const num = (sql: string, ...a: any[]) => db.get<{ n: number }>(sql, ...a)?.n ?? 0;
+        const agents = num('SELECT COUNT(*) AS n FROM agents WHERE workspace_id = ? AND is_manager = 0', id);
+        const connections = num('SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ?', id);
+        const docs = num('SELECT COUNT(*) AS n FROM knowledge_docs WHERE workspace_id = ?', id);
+        const activeAutomations = num(`SELECT COUNT(*) AS n FROM automations WHERE workspace_id = ? AND status = 'active'`, id);
+        const channels = num(`SELECT COUNT(*) AS n FROM connections WHERE workspace_id = ? AND provider IN ('instagram','whatsapp','telegram')`, id);
+        const aiKey = svc.llm.isConfigured(id);
+        return {
+          setup: [
+            { key: 'ai', title: 'Connect your AI', hint: 'Add a Gemini API key so your team can think.', done: aiKey, to: 'settings/ai' },
+            { key: 'team', title: 'Hire your first AI employee', hint: 'Pick a role: support, sales, ops…', done: agents > 0, to: 'team' },
+            { key: 'knowledge', title: 'Teach them about your business', hint: 'Paste FAQs, prices and policies.', done: docs > 0, to: 'knowledge' },
+            { key: 'app', title: 'Connect an app', hint: 'Instagram, WhatsApp, Gmail…', done: connections > 0, to: 'apps' },
+            { key: 'automation', title: 'Turn on an automation', hint: 'e.g. AI replies to customer messages.', done: activeAutomations > 0, to: 'automations' },
+          ],
+          numbers: {
+            tasks24h: num('SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND created_at > ?', id, today),
+            repliesSent24h: num(`SELECT COUNT(*) AS n FROM messages WHERE workspace_id = ? AND direction = 'out' AND sender = 'agent' AND status = 'sent' AND created_at > ?`, id, today),
+            runs24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND created_at > ?`, id, today),
+            failedRuns24h: num(`SELECT COUNT(*) AS n FROM automation_runs WHERE workspace_id = ? AND mode = 'live' AND status = 'failed' AND created_at > ?`, id, today),
+            channels,
+            activeAutomations,
+          },
+          usage: svc.usage.summary(id),
+          pendingApprovals: svc.approvals.list(id, 'pending', 5),
+          recentTasks: svc.agents.listTasks(id, { limit: 8, forUserId: req.user!.id }),
+          recentConversations: svc.inbox.list(id, { limit: 6 }),
+          runs: svc.automations.listRuns(id, { limit: 6 }),
+          ai: { configured: aiKey, source: svc.llm.keySource(id) },
+        };
+      };
+      res.json(db.memo(`overview:${id}:${req.user!.id}`, 5000, compute));
     }),
   );
 

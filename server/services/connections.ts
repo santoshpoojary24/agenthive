@@ -303,10 +303,27 @@ export class ConnectionService {
         this.log.warn('connector onDisconnect failed', { provider: row.provider, error: (e as Error).message });
       }
     }
+    this.rememberAppOfRemovedConnection(workspaceId, id, row.provider);
     this.db.run('DELETE FROM connections WHERE id = ? AND workspace_id = ?', id, workspaceId);
     this.audit.log({ workspaceId, actor, action: 'app.disconnected', target: { type: 'connection', id }, detail: { provider: row.provider, account: row.external_account_name } });
   }
 
+  /**
+   * Once a connection is gone, nothing says which app it belonged to. Workflows that listened to it keep that fact
+   * (`connectionProvider`), so that when the same app is connected again they can follow it, and never follow another app.
+   */
+  private rememberAppOfRemovedConnection(workspaceId: string, connectionId: string, provider: string): void {
+    const rows = this.db.all<{ id: string; trigger_config_json: string }>(
+      `SELECT id, trigger_config_json FROM automations WHERE workspace_id = ? AND trigger_type = 'trigger.app_event' AND trigger_config_json LIKE ?`,
+      workspaceId,
+      `%${connectionId}%`,
+    );
+    for (const a of rows) {
+      const cfg = parseJson<Record<string, unknown>>(a.trigger_config_json, {});
+      if (cfg.connectionId !== connectionId) continue;
+      this.db.run('UPDATE automations SET trigger_config_json = ? WHERE id = ?', toJson({ ...cfg, connectionProvider: provider }), a.id);
+    }
+  }
 
   /**
    * "Test the connection": checks each thing that has to be true for the app to work and says what to do about

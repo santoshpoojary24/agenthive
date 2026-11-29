@@ -372,6 +372,31 @@ function RecapCard({ settings, admin }: { settings: FeatureSettings; admin: bool
 }
 
 /** The small "how should my team behave" switches. Each card saves on its own. */
+/** Phone settings only make sense with a phone line, so without one they are replaced by a single line of explanation. */
+function PhoneCards({ settings, admin }: { settings: FeatureSettings; admin: boolean }) {
+  const { to } = useWs();
+  const apps = useWQuery<{ connections: Connection[] }>('/apps');
+  if (!apps.data) return null;
+  const hasPhoneLine = apps.data.connections.some((c) => c.provider === 'twilio' && c.status === 'connected');
+  if (!hasPhoneLine) {
+    return (
+      <p className="px-1 text-sm text-muted">
+        Settings for phone calls (passing a caller to a person, call summaries) appear here once you{' '}
+        <Link className="underline" to={to('apps')}>
+          connect a phone line
+        </Link>
+        .
+      </p>
+    );
+  }
+  return (
+    <>
+      <HandoffCard settings={settings} admin={admin} />
+      <RecapCard settings={settings} admin={admin} />
+    </>
+  );
+}
+
 export function FeaturesTab() {
   const { can } = useWs();
   const { q, settings, save } = useFeatures();
@@ -403,8 +428,8 @@ export function FeaturesTab() {
       {!admin && <ReadOnlyNotice />}
       <Card
         id="priority"
-        title="Reply speed"
-        hint="Chats that need a person are sorted by how urgent they sound, VIPs first. If one waits longer than this, you get a nudge. Urgent chats are nudged in half the time."
+        title="When a person is needed"
+        hint="Chats that need a person are sorted by how urgent they sound, VIPs first."
         footer={
           admin && (
             <Button variant="primary" loading={save.isPending} disabled={!slaValid || !resumeValid || !routingChanged} onClick={() => save.mutate({ routing: { slaMinutes: slaNum, aiResumeHours: resumeNum } })}>
@@ -413,10 +438,10 @@ export function FeaturesTab() {
           )
         }
       >
-        <Field label="Nudge me after (minutes)" error={slaValid ? undefined : 'Use a whole number from 1 to 1440.'}>
+        <Field label="Remind me after (minutes)" hint="If a customer is still unanswered after this long, you get a reminder. Urgent chats are reminded in half the time." error={slaValid ? undefined : 'Use a whole number from 1 to 1440.'}>
           <Input className="max-w-[10rem]" inputMode="numeric" value={sla} disabled={!admin} onChange={(e) => setSlaDraft(e.target.value.replace(/[^\d]/g, ''))} />
         </Field>
-        <Field label="AI takes a chat back after (hours)" hint="When a person has answered a chat (even by typing in the Instagram app) the AI stays quiet in it. If the customer writes again after this many quiet hours, the AI answers again. Chats the AI handed over for a person never come back by themselves. 0 means never." error={resumeValid ? undefined : 'Use a whole number from 0 to 720.'}>
+        <Field label="AI takes a chat back after (hours)" hint="After a person answers a chat, the AI stays quiet in it. If the customer writes again after this many quiet hours, the AI answers again. Chats the AI passed to a person stay with them. 0 means never." error={resumeValid ? undefined : 'Use a whole number from 0 to 720.'}>
           <Input className="max-w-[10rem]" inputMode="numeric" value={resume} disabled={!admin} onChange={(e) => setResumeDraft(e.target.value.replace(/[^\d]/g, ''))} />
         </Field>
       </Card>
@@ -425,15 +450,13 @@ export function FeaturesTab() {
 
       <FollowupsCard settings={settings} admin={admin} />
 
-      <QuietCard settings={settings} admin={admin} />
-
-      <HandoffCard settings={settings} admin={admin} />
-
-      <RecapCard settings={settings} admin={admin} />
-
       <Card id="copilot" title="Copilot" hint="When you open a chat that is yours to answer, a drafted reply is waiting. Edit it or send it as it is. Nothing is sent until you do.">
         <ToggleRow checked={settings.copilot.autoSuggest} disabled={!admin || save.isPending} onChange={(v) => save.mutate({ copilot: { autoSuggest: v } })} title="Draft a reply when I open a chat" hint="Uses your knowledge and what your team has learned. You can always ask for a draft by hand." />
       </Card>
+
+      <QuietCard settings={settings} admin={admin} />
+
+      <PhoneCards settings={settings} admin={admin} />
     </div>
   );
 }

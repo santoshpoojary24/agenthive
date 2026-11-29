@@ -80,7 +80,7 @@ export function WorkspaceProvider({ wid, children }: { wid: string; children: Re
   const q = useQuery({
     queryKey: ['w', wid, 'head'],
     queryFn: () => client.get<{ workspace: Workspace; counts: Counts }>(''),
-    refetchInterval: 8000,
+    refetchInterval: 15_000,
     retry: false,
   });
   const { workspaces } = useSession();

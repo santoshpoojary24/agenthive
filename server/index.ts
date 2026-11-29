@@ -8,6 +8,8 @@ import { createServices } from './container.ts';
 import { createApp } from './http/app.ts';
 import { runSecurityChecks } from './services/security-check.ts';
 import { attachVoice } from './voice/sockets.ts';
+import { tuneServer } from './http/proxy-timeouts.ts';
+import { startKeepAwake, type KeepAwake } from './lib/keep-awake.ts';
 
 const config = loadConfig();
 const svc = createServices(config);
@@ -18,6 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = [path.resolve(here, '..', 'web'), path.resolve(here, '..', 'dist', 'web')].find((p) => fs.existsSync(path.join(p, 'index.html')));
 
 const app = createApp(svc, { webRoot });
+let keepAwake: KeepAwake | null = null; // set once the server is listening
 const server = app.listen(config.port, config.host, () => {
   log.info('AgentHive is running', { url: config.appUrl ?? `http://localhost:${config.port}`, env: config.env, port: config.port });
   if (config.env === 'production' && !config.appUrl) {
@@ -31,10 +34,10 @@ const server = app.listen(config.port, config.host, () => {
   }
   if (!config.gemini.apiKey) log.info('No server-wide GEMINI_API_KEY: each workspace adds its own key in Settings → AI.');
   svc.start();
+  keepAwake = startKeepAwake({ log });
 });
 const voiceSockets = attachVoice(server, svc);
-server.requestTimeout = 60_000;
-server.headersTimeout = 65_000;
+tuneServer(server);
 
 let closing = false;
 async function shutdown(signal: string) {
@@ -43,8 +46,10 @@ async function shutdown(signal: string) {
   log.info('shutting down', { signal });
   const force = setTimeout(() => process.exit(1), 20_000);
   force.unref();
+  keepAwake?.stop();
   voiceSockets.close();
   server.close();
+  server.closeIdleConnections(); // idle keep-alive connections would otherwise hold the shutdown open
   try {
     await svc.shutdown();
   } finally {

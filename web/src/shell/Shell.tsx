@@ -135,7 +135,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 
 function Roster({ collapsed }: { collapsed: boolean }) {
   const { to } = useWs();
-  const q = useWQuery<{ agents: Agent[] }>('/agents', { poll: 8000 });
+  const q = useWQuery<{ agents: Agent[] }>('/agents', { poll: 15_000 });
   const agents = q.data?.agents ?? [];
   if (!agents.length) return null;
   return (

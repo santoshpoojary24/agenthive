@@ -526,19 +526,24 @@ export class AutomationService {
    * Route an event from a connected app to every active automation listening for it, and say what happened.
    * A workflow points at one connection by id. If that connection was removed and added again (new id), the workflow would
    * otherwise listen to nothing for ever, so a workflow whose connection no longer exists follows the workspace's only
-   * connection of the same app.
+   * connection of the SAME app. It never follows a connection of another app: an Instagram workflow must not start to
+   * answer WhatsApp customers. When the removed connection's app is not known (it was removed before that was recorded),
+   * the workflow follows only if this is the one connection the workspace has at all, so no other app can be mistaken for it.
    */
   routeAppEvent(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): RouteReport {
     const all = this.db.all<AutomationRow>(`SELECT * FROM automations WHERE workspace_id = ? AND trigger_type = 'trigger.app_event'`, args.workspaceId);
-    const conns = this.db.all<{ id: string }>('SELECT id FROM connections WHERE workspace_id = ? AND provider = ?', args.workspaceId, args.provider);
-    const alive = new Set(conns.map((c) => c.id));
-    const onlyOne = conns.length === 1 && conns[0]!.id === args.connectionId;
+    const conns = this.db.all<{ id: string; provider: string }>('SELECT id, provider FROM connections WHERE workspace_id = ?', args.workspaceId);
+    const exists = new Set(conns.map((c) => c.id));
+    const sameApp = conns.filter((c) => c.provider === args.provider);
+    const onlyOneOfThisApp = sameApp.length === 1 && sameApp[0]!.id === args.connectionId;
     const text = String(args.payload.text ?? args.payload.subject ?? '');
     const report: RouteReport = { started: 0, startedNames: [], listening: 0, switchedOff: [], skippedByKeyword: [], duplicates: 0 };
     for (const a of all) {
       const cfg = parseJson<Record<string, any>>(a.trigger_config_json, {});
       if (cfg.event !== args.event) continue;
-      const mine = cfg.connectionId === args.connectionId || (onlyOne && !alive.has(String(cfg.connectionId ?? '')));
+      const removed = !exists.has(String(cfg.connectionId ?? ''));
+      const followsRemoved = removed && onlyOneOfThisApp && (cfg.connectionProvider ? cfg.connectionProvider === args.provider : conns.length === 1);
+      const mine = cfg.connectionId === args.connectionId || followsRemoved;
       if (!mine) continue;
       if (a.status !== 'active') {
         report.switchedOff.push(a.name);

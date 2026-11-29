@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, FlaskConical, Play, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
+import clsx from 'clsx';
+import { CheckCircle2, ChevronDown, ExternalLink, FlaskConical, Play, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
 import { useWs } from '../../lib/session';
 import { useAction, useWQuery } from '../../lib/query';
 import { Button, ErrorState, Field, Input, Loading, Notice, Radio, Select, Textarea } from '../../ui/kit';
@@ -8,9 +9,9 @@ import { useConfirm } from '../../ui/overlay';
 import { Card, ReadOnlyNotice } from './shared';
 
 const TIERS: { value: 'smart' | 'balanced' | 'economy'; title: string; hint: string }[] = [
-  { value: 'smart', title: 'Smartest', hint: 'Uses the Smart model configured for the selected provider. Google may require a paid plan.' },
-  { value: 'balanced', title: 'Balanced', hint: 'Uses the Balanced model, or the provider default when no tier-specific model is configured.' },
-  { value: 'economy', title: 'Fastest and cheapest', hint: 'Uses the Economy model configured for the selected provider when available.' },
+  { value: 'smart', title: 'Smartest', hint: 'Best answers for tricky questions. Costs more and takes a little longer.' },
+  { value: 'balanced', title: 'Balanced', hint: 'Good answers at a fair price. Right for most businesses.' },
+  { value: 'economy', title: 'Fastest and cheapest', hint: 'Quick, short answers for simple questions like opening hours or prices.' },
 ];
 
 interface AiProviderStatus {
@@ -124,10 +125,12 @@ export function AiTab() {
   const [tier, setTier] = useState(ws.aiTier);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(ws.aiProvider);
   const [selectedModel, setSelectedModel] = useState<string | null>(ws.aiModel);
-  const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin, poll: 15_000 });
-  const credits = useWQuery<{ balancePaise: number }>('/credits', { enabled: admin, poll: 2000 });
-  const externalKeysQuery = useWQuery<{ keys: ExternalAiKeyRow[] }>('/ai/keys', { enabled: admin });
-  const modelCatalog = useAiModelCatalog(admin);
+  // The developer tools sit behind "Advanced"; nothing for them is fetched until it is opened.
+  const [advanced, setAdvanced] = useState(false);
+  const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin && advanced, poll: 15_000 });
+  const credits = useWQuery<{ balancePaise: number }>('/credits', { enabled: admin, poll: 20_000 });
+  const externalKeysQuery = useWQuery<{ keys: ExternalAiKeyRow[] }>('/ai/keys', { enabled: admin && advanced });
+  const modelCatalog = useAiModelCatalog(admin && advanced);
   useEffect(() => {
     setSelectedProvider(ws.aiProvider);
     setSelectedModel(ws.aiModel);
@@ -276,565 +279,21 @@ export function AiTab() {
       {!admin && <ReadOnlyNotice />}
       {creditsEmpty && (
         <Notice tone="signal" title="Other AI providers are locked">
-          Your credit balance is empty. Top up from the dashboard to unlock other providers; Gemini remains available with its configured API key.
+          Your credit balance is empty. Top up your credits to use other AI providers. Google Gemini keeps working with your own key.
         </Notice>
       )}
       {source === 'none' ? (
         <Notice tone="signal" title="Your AI team cannot reply yet">
-          Add an API key in External &amp; Custom API Keys below, or configure provider keys in Render.
+          Top up your credits, or open Advanced below and add your own AI key.
         </Notice>
       ) : (
         <Notice tone="ok" title="Your AI team is ready to work">
-          {source === 'workspace' ? 'Using workspace API key configuration.' : 'Using configured AI provider keys.'}
+          {source === 'workspace' ? 'Using the AI key you added for this workspace.' : 'Replies are powered by the AI service that came with your plan.'}
         </Notice>
       )}
       <Card
-        title="AI providers, quota and usage"
-        hint="Real-time used and remaining quota per active provider (refreshes every 15s)."
-      >
-        {!admin ? (
-          <p className="text-sm text-muted">Provider quota and usage details are visible to workspace admins.</p>
-        ) : providerStatus.isLoading ? (
-          <Loading />
-        ) : providerStatus.isError ? (
-          <ErrorState error={providerStatus.error} retry={() => providerStatus.refetch()} />
-        ) : (
-          <div className="space-y-3" data-testid="ai-realtime-quota">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-panel2 px-3 py-2 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 font-medium text-ok">
-                  <span className="size-2 rounded-full bg-ok" /> Live{fetchedTime ? ` · ${fetchedTime}` : ''}
-                </span>
-                {wsBudget && wsBudget.budgetUsd > 0 && (
-                  <span className="text-muted">
-                    Workspace budget: <strong className="text-ink">{formatUsd(wsBudget.spentUsd)} used</strong> / {formatUsd(wsBudget.budgetUsd)} ({formatUsd(wsBudget.remainingUsd ?? 0)} remaining)
-                  </span>
-                )}
-              </div>
-              <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} loading={providerStatus.isFetching} onClick={() => void providerStatus.refetch()}>
-                Refresh
-              </Button>
-            </div>
-
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[16rem] flex-1">
-                <AiModelPicker
-                  compact
-                  provider={selectedProvider ?? ''}
-                  model={selectedModel ?? ''}
-                  autoLabel="Automatic (fallback order)"
-                  providerLabel="Preferred provider"
-                  modelLabel="Preferred model"
-                  onChange={({ provider, model }) => {
-                    setSelectedProvider(provider || null);
-                    setSelectedModel(provider ? model || null : null);
-                  }}
-                />
-              </div>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={saveProvider.isPending}
-                disabled={providerLocked(selectedProvider ?? undefined) || (selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null))}
-                onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}
-              >
-                Save preference
-              </Button>
-            </div>
-
-            {activeProviderRows.length === 0 ? (
-              <p className="text-sm text-muted">No provider keys are configured yet. Add one in External &amp; Custom API Keys below.</p>
-            ) : (
-              <ul className="divide-y divide-line rounded-md border border-line">
-                {activeProviderRows.map((provider) => {
-                  const unit = provider.quota.unit;
-                  const usedVal = provider.quota.used;
-                  const remVal = provider.quota.remaining;
-                  const limVal = provider.quota.limit;
-                  const pct = provider.quota.percentUsed;
-                  return (
-                    <li key={provider.id} className="space-y-1.5 px-3 py-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-medium">{provider.name}</span>
-                          <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] text-ok">
-                            {provider.id === primaryId ? 'Primary' : `Fallback ${fallbackRanks.get(provider.id) ?? ''}`}
-                          </span>
-                          {provider.isExternal && <span className="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] text-brand">External</span>}
-                          {providerLocked(provider.id) && <span className="rounded-full bg-signal-tint px-2 py-0.5 text-[11px] text-signal-ink">Locked · top up</span>}
-                          <code className="text-[11px] text-muted">{provider.model}</code>
-                        </div>
-                        <a className="font-medium text-brand hover:underline" href={provider.dashboardUrl} target="_blank" rel="noreferrer">
-                          Dashboard <ExternalLink size={11} className="inline -mt-0.5" />
-                        </a>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                        <span>
-                          <span className="text-muted">Used: </span>
-                          <strong>
-                            {usedVal !== null && usedVal !== undefined
-                              ? formatQuotaValue(usedVal, unit)
-                              : `${formatNum(provider.usage.tokensTotal)} tok`}
-                          </strong>
-                        </span>
-                        <span>
-                          <span className="text-muted">Remaining: </span>
-                          <strong>
-                            {remVal !== null && remVal !== undefined
-                              ? formatQuotaValue(remVal, unit)
-                              : 'N/A (check dashboard)'}
-                          </strong>
-                          {limVal !== null && limVal !== undefined ? <span className="text-muted"> / {formatQuotaValue(limVal, unit)}</span> : null}
-                        </span>
-                        <span className="text-muted">
-                          Today: {provider.usage.todayCalls} calls · {formatNum(provider.usage.todayTokens)} tok
-                        </span>
-                        <span className="text-muted">
-                          Month: {provider.usage.calls} calls · {formatNum(provider.usage.tokensTotal)} tok · {formatUsd(provider.usage.costUsd)}
-                        </span>
-                      </div>
-
-                      {pct !== null && pct !== undefined && (
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-panel2">
-                            <div
-                              className={pct >= 90 ? 'h-full bg-danger' : pct >= 70 ? 'h-full bg-signal' : 'h-full bg-brand'}
-                              style={{ width: `${Math.min(100, Math.max(2, pct))}%` }}
-                            />
-                          </div>
-                          <span className="text-[11px] tabular-nums text-muted">{pct}% used</span>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {unconfiguredRows.length > 0 && (
-              <p className="text-xs text-faint">
-                Not configured ({unconfiguredRows.length}): {unconfiguredRows.map((p) => p.name).join(', ')}
-              </p>
-            )}
-          </div>
-        )}
-      </Card>
-      {admin && (
-        <Card
-          title="External & Custom API Keys"
-          hint="Add any OpenAI-compatible API key or override a built-in provider key for this workspace (NVIDIA NIM, OpenAI, Groq, Together, Mistral, DeepSeek, OpenRouter, or custom HTTPS endpoint). Stored encrypted with AES-256-GCM."
-        >
-          <div className="space-y-4">
-            <form
-              className="grid gap-3 rounded-md border border-line bg-panel2 p-3 sm:grid-cols-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()) return;
-                saveExternalKey.mutate({
-                  providerId: extProviderId.trim() || undefined,
-                  name: extName.trim(),
-                  baseUrl: extBaseUrl.trim(),
-                  apiKey: extApiKey.trim(),
-                  defaultModel: extDefaultModel.trim() || null,
-                });
-              }}
-            >
-              <Field label="Provider preset">
-                <Select value={extPreset} onChange={(e) => applyExtPreset(e.target.value)}>
-                  {PROVIDER_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Display name">
-                <Input value={extName} onChange={(e) => setExtName(e.target.value)} placeholder="e.g. Groq Production" required />
-              </Field>
-              <Field label="Base URL (HTTPS)">
-                <Input value={extBaseUrl} onChange={(e) => setExtBaseUrl(e.target.value)} placeholder="https://api.groq.com/openai/v1" required />
-              </Field>
-              <Field label="Default model" optional>
-                <Input value={extDefaultModel} onChange={(e) => setExtDefaultModel(e.target.value)} placeholder="e.g. llama-3.3-70b-versatile" />
-              </Field>
-              <Field label="API key" className="sm:col-span-2">
-                <Input type="password" autoComplete="off" spellCheck={false} value={extApiKey} onChange={(e) => setExtApiKey(e.target.value)} placeholder="Paste your API key…" required />
-              </Field>
-              <div className="flex flex-wrap gap-2 sm:col-span-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  icon={<FlaskConical size={15} />}
-                  disabled={!extApiKey.trim() || providerLocked(extProviderId)}
-                  onClick={() => {
-                    const preset = PROVIDER_PRESETS.find((x) => x.id === extPreset);
-                    loadIntoPlayground({
-                      providerId: extProviderId.trim() || undefined,
-                      providerType: preset?.providerType ?? 'openai',
-                      baseUrl: extBaseUrl.trim(),
-                      apiKey: extApiKey.trim(),
-                      model: extDefaultModel.trim() || undefined,
-                      autoProbe: true,
-                    });
-                  }}
-                >
-                  Test in Playground
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  icon={<Plus size={15} />}
-                  loading={saveExternalKey.isPending}
-                  disabled={!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()}
-                >
-                  Save Encrypted Key
-                </Button>
-              </div>
-            </form>
-
-            {externalKeysQuery.data?.keys?.length ? (
-              <ul className="divide-y divide-line rounded-md border border-line">
-                {externalKeysQuery.data.keys.map((item) => (
-                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 font-medium">
-                        <span>{item.name}</span>
-                        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-muted">{item.maskedKey}</span>
-                        <span className="rounded bg-brand-tint px-1.5 py-0.5 text-[11px] text-brand">
-                          {item.isCustom ? `custom:${item.providerId}` : `override:${item.providerId}`}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-muted">
-                        {item.baseUrl}
-                        {item.defaultModel ? ` · Default: ${item.defaultModel}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        icon={<FlaskConical size={13} />}
-                        onClick={() => loadIntoPlayground({ providerId: item.providerId, model: item.defaultModel ?? undefined, autoProbe: true })}
-                        disabled={providerLocked(item.providerId)}
-                      >
-                        Test
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => saveProvider.mutate({ provider: item.providerId, model: item.defaultModel || null })}
-                        disabled={providerLocked(item.providerId)}
-                      >
-                        Use
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-danger hover:text-danger"
-                        icon={<Trash2 size={13} />}
-                        onClick={async () => {
-                          if (await confirm({ title: 'Remove external key?', body: `Remove ${item.name} (${item.maskedKey}) from this workspace?`, confirm: 'Remove', danger: true })) {
-                            removeExternalKey.mutate(item.id);
-                          }
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-muted">No workspace external keys saved yet. Server-configured keys from Render still apply unless overridden.</p>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {admin && (
-        <Card
-          title="API Key & Model Playground"
-          hint="Test any saved provider OR paste an external API key to scan which models actually work, inspect latency and errors, and run a live prompt (including JSON mode and tool calling) before saving."
-        >
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant={pgMode === 'saved' ? 'primary' : 'secondary'}
-                onClick={() => setPgMode('saved')}
-              >
-                Saved provider
-              </Button>
-              <Button
-                size="sm"
-                variant={pgMode === 'external' ? 'primary' : 'secondary'}
-                onClick={() => setPgMode('external')}
-              >
-                External key (test before saving)
-              </Button>
-            </div>
-
-            {pgMode === 'saved' ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Provider">
-                  <Select
-                    value={pgSavedProvider}
-                    onChange={(e) => {
-                      setPgSavedProvider(e.target.value);
-                      setPgModel('');
-                      setPgProbeResult(null);
-                    }}
-                  >
-                    <option value="">Select configured provider…</option>
-                    {providerRows
-                      .filter((p) => p.configured)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                          {p.isExternal ? ' (External)' : ''}
-                        </option>
-                      ))}
-                  </Select>
-                </Field>
-                <Field label="Model ID" optional hint="Pick from scanned working models or type any model ID.">
-                  <Input
-                    value={pgModel}
-                    onChange={(e) => setPgModel(e.target.value)}
-                    placeholder={
-                      pgProbeResult?.workingModels[0]?.model ||
-                      modelCatalog.data?.providers.find((p) => p.id === pgSavedProvider)?.defaultModel ||
-                      'Auto / first working model'
-                    }
-                  />
-                </Field>
-              </div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="API format">
-                  <Select value={pgProviderType} onChange={(e) => setPgProviderType(e.target.value as 'openai' | 'google')}>
-                    <option value="openai">OpenAI-compatible (/v1/chat/completions)</option>
-                    <option value="google">Google Gemini (generativelanguage)</option>
-                  </Select>
-                </Field>
-                <Field label={pgProviderType === 'google' ? 'Custom endpoint (optional)' : 'Base URL (HTTPS)'}>
-                  <Input
-                    value={pgBaseUrl}
-                    onChange={(e) => setPgBaseUrl(e.target.value)}
-                    placeholder={pgProviderType === 'google' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com/v1'}
-                  />
-                </Field>
-                <Field label="API key">
-                  <Input
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={pgApiKey}
-                    onChange={(e) => setPgApiKey(e.target.value)}
-                    placeholder="Paste key to test without saving yet…"
-                  />
-                </Field>
-                <Field label="Model ID" optional hint="Leave blank to auto-scan available models.">
-                  <Input value={pgModel} onChange={(e) => setPgModel(e.target.value)} placeholder="e.g. gpt-4o-mini or gemini-2.5-flash" />
-                </Field>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="secondary"
-                icon={<Search size={15} />}
-                loading={pgProbe.isPending}
-                disabled={(pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
-                onClick={() => {
-                  const payload =
-                    pgMode === 'saved'
-                      ? { providerId: pgSavedProvider, model: pgModel.trim() || undefined }
-                      : {
-                          providerType: pgProviderType,
-                          baseUrl: pgBaseUrl.trim() || undefined,
-                          apiKey: pgApiKey.trim(),
-                          model: pgModel.trim() || undefined,
-                        };
-                  pgProbe.mutate(payload);
-                }}
-              >
-                Scan Working Models
-              </Button>
-              {pgMode === 'external' && pgApiKey.trim() && (
-                <Button
-                  variant="secondary"
-                  icon={<Plus size={15} />}
-                  loading={saveExternalKey.isPending}
-                  onClick={() =>
-                    saveExternalKey.mutate({
-                      providerId: pgProviderType === 'google' ? 'google' : undefined,
-                      name: pgProviderType === 'google' ? 'Google Gemini (Custom)' : (pgBaseUrl.replace(/^https?:\/\//, '').split('/')[0] || 'Custom API'),
-                      baseUrl: pgProviderType === 'google' ? pgBaseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta' : pgBaseUrl.trim(),
-                      apiKey: pgApiKey.trim(),
-                      defaultModel: pgModel.trim() || pgProbeResult?.workingModels[0]?.model || null,
-                    })
-                  }
-                >
-                  Save key to workspace
-                </Button>
-              )}
-            </div>
-
-            {pgProbeResult && (
-              <div className="space-y-2 rounded-md border border-line bg-panel2 p-3" data-testid="playground-probe-result">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium">
-                    {pgProbeResult.workingModels.length} working / {pgProbeResult.totalTested} tested
-                    {pgProbeResult.allDiscoveredCount > pgProbeResult.totalTested ? ` (out of ${pgProbeResult.allDiscoveredCount} listed)` : ''}
-                  </span>
-                  <span className={pgProbeResult.ok ? 'text-ok' : 'text-danger'}>
-                    {pgProbeResult.ok ? 'Working models ready' : 'No working models responded'}
-                  </span>
-                </div>
-                {pgProbeResult.workingModels.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {pgProbeResult.workingModels.map((m) => (
-                      <button
-                        key={m.model}
-                        type="button"
-                        onClick={() => setPgModel(m.model)}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-xs transition ${
-                          pgModel === m.model
-                            ? 'border-brand bg-brand-tint text-brand'
-                            : 'border-line bg-panel text-text hover:border-brand'
-                        }`}
-                      >
-                        <CheckCircle2 size={12} className="text-ok" />
-                        <span>{m.model}</span>
-                        <span className="text-[10px] text-muted">{m.latencyMs}ms</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {pgProbeResult.failedModels.length > 0 && (
-                  <details className="text-xs text-muted">
-                    <summary className="cursor-pointer select-none hover:text-text">
-                      {pgProbeResult.failedModels.length} unavailable / filtered model{pgProbeResult.failedModels.length === 1 ? '' : 's'}
-                    </summary>
-                    <ul className="mt-1.5 space-y-1">
-                      {pgProbeResult.failedModels.map((m) => (
-                        <li key={m.model} className="flex items-start gap-1.5">
-                          <XCircle size={12} className="mt-0.5 shrink-0 text-danger" />
-                          <span>
-                            <span className="font-mono">{m.model}</span>: {m.reason}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-3 border-t border-line pt-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="System instruction" optional>
-                  <Input value={pgSystem} onChange={(e) => setPgSystem(e.target.value)} placeholder="Optional system prompt…" />
-                </Field>
-                <Field label="Temperature">
-                  <Select value={pgTemperature} onChange={(e) => setPgTemperature(e.target.value)}>
-                    <option value="0">0.0 (Deterministic)</option>
-                    <option value="0.3">0.3 (Balanced)</option>
-                    <option value="0.7">0.7 (Creative)</option>
-                    <option value="1">1.0 (Exploratory)</option>
-                  </Select>
-                </Field>
-              </div>
-              <Field label="Test prompt">
-                <Textarea rows={3} value={pgPrompt} onChange={(e) => setPgPrompt(e.target.value)} placeholder="Enter a prompt to test this key and model…" />
-              </Field>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input type="checkbox" checked={pgJson} onChange={(e) => setPgJson(e.target.checked)} />
-                  <span>JSON response mode</span>
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input type="checkbox" checked={pgTestTools} onChange={(e) => setPgTestTools(e.target.checked)} />
-                  <span>Test tool calling (ping_tool)</span>
-                </label>
-                <Button
-                  className="ml-auto"
-                  variant="primary"
-                  icon={<Play size={15} />}
-                  loading={pgRun.isPending}
-                  disabled={!pgPrompt.trim() || (pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
-                  onClick={() => {
-                    const base =
-                      pgMode === 'saved'
-                        ? { providerId: pgSavedProvider, model: pgModel.trim() || undefined }
-                        : {
-                            providerType: pgProviderType,
-                            baseUrl: pgBaseUrl.trim() || undefined,
-                            apiKey: pgApiKey.trim(),
-                            model: pgModel.trim() || undefined,
-                          };
-                    pgRun.mutate({
-                      ...base,
-                      system: pgSystem.trim() || undefined,
-                      prompt: pgPrompt.trim(),
-                      temperature: Number(pgTemperature),
-                      json: pgJson,
-                      testTools: pgTestTools,
-                    });
-                  }}
-                >
-                  Run Test Prompt
-                </Button>
-              </div>
-            </div>
-
-            {pgRunResult && (
-              <div
-                data-testid="playground-run-result"
-                className={`rounded-md border p-3 text-xs ${
-                  pgRunResult.ok ? 'border-ok/40 bg-ok/5' : 'border-danger/40 bg-danger/5'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
-                  <span>
-                    {pgRunResult.ok ? '✅ Success' : '❌ Failed'} · {pgRunResult.name} (<code>{pgRunResult.model}</code>)
-                  </span>
-                  <span className="text-muted">
-                    {pgRunResult.latencyMs} ms
-                    {pgRunResult.usage ? ` · ${pgRunResult.usage.tokensIn} in / ${pgRunResult.usage.tokensOut} out` : ''}
-                  </span>
-                </div>
-                {pgRunResult.ok ? (
-                  <div className="mt-2 space-y-2">
-                    {pgRunResult.text && (
-                      <pre className="whitespace-pre-wrap rounded border border-line bg-panel p-2.5 font-sans text-sm text-text">
-                        {pgRunResult.text}
-                      </pre>
-                    )}
-                    {pgRunResult.toolCalls && pgRunResult.toolCalls.length > 0 && (
-                      <div>
-                        <p className="mb-1 font-medium text-muted">Tool calls emitted:</p>
-                        <pre className="overflow-x-auto rounded border border-line bg-panel p-2 font-mono text-[11px]">
-                          {JSON.stringify(pgRunResult.toolCalls, null, 2)}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <p className="mt-1.5 text-danger">
-                    {pgRunResult.status ? `HTTP ${pgRunResult.status} · ` : ''}
-                    {pgRunResult.error || 'Provider call failed.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-      <Card
-        title="Default thinking level"
-        hint="Each employee can override this. Gemini uses its configured tier models; other providers use *_MODEL_SMART, *_MODEL_BALANCED or *_MODEL_ECONOMY from Render, falling back to that provider's *_MODEL when a tier override is unset."
+        title="How much should your AI think?"
+        hint="Your default. You can change it for any one employee on their page."
         footer={
           admin && (
             <Button variant="primary" loading={saveTier.isPending} disabled={tier === ws.aiTier} onClick={() => saveTier.mutate(tier)}>
@@ -849,6 +308,565 @@ export function AiTab() {
           ))}
         </div>
       </Card>
+      {admin && (
+        <div className="rounded-[10px] border border-line bg-panel">
+          <button type="button" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)} className="flex w-full items-center justify-between gap-3 p-4 text-left sm:p-5">
+            <span>
+              <span className="block text-lg font-semibold">Advanced</span>
+              <span className="block max-w-[62ch] text-sm text-muted">Use your own AI provider key, see live usage for each provider, or test a model. Most people never need this.</span>
+            </span>
+            <ChevronDown size={18} aria-hidden className={clsx('shrink-0 text-muted transition-transform', advanced && 'rotate-180')} />
+          </button>
+        </div>
+      )}
+      {admin && advanced && (
+        <>
+          <Card
+            title="AI providers, quota and usage"
+            hint="Real-time used and remaining quota per active provider (refreshes every 15s)."
+          >
+            {!admin ? (
+              <p className="text-sm text-muted">Provider quota and usage details are visible to workspace admins.</p>
+            ) : providerStatus.isLoading ? (
+              <Loading />
+            ) : providerStatus.isError ? (
+              <ErrorState error={providerStatus.error} retry={() => providerStatus.refetch()} />
+            ) : (
+              <div className="space-y-3" data-testid="ai-realtime-quota">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-panel2 px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-ok">
+                      <span className="size-2 rounded-full bg-ok" /> Live{fetchedTime ? ` · ${fetchedTime}` : ''}
+                    </span>
+                    {wsBudget && wsBudget.budgetUsd > 0 && (
+                      <span className="text-muted">
+                        Workspace budget: <strong className="text-ink">{formatUsd(wsBudget.spentUsd)} used</strong> / {formatUsd(wsBudget.budgetUsd)} ({formatUsd(wsBudget.remainingUsd ?? 0)} remaining)
+                      </span>
+                    )}
+                  </div>
+                  <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} loading={providerStatus.isFetching} onClick={() => void providerStatus.refetch()}>
+                    Refresh
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-[16rem] flex-1">
+                    <AiModelPicker
+                      compact
+                      provider={selectedProvider ?? ''}
+                      model={selectedModel ?? ''}
+                      autoLabel="Automatic (fallback order)"
+                      providerLabel="Preferred provider"
+                      modelLabel="Preferred model"
+                      onChange={({ provider, model }) => {
+                        setSelectedProvider(provider || null);
+                        setSelectedModel(provider ? model || null : null);
+                      }}
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={saveProvider.isPending}
+                    disabled={providerLocked(selectedProvider ?? undefined) || (selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null))}
+                    onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}
+                  >
+                    Save preference
+                  </Button>
+                </div>
+
+                {activeProviderRows.length === 0 ? (
+                  <p className="text-sm text-muted">No provider keys are configured yet. Add one in External &amp; Custom API Keys below.</p>
+                ) : (
+                  <ul className="divide-y divide-line rounded-md border border-line">
+                    {activeProviderRows.map((provider) => {
+                      const unit = provider.quota.unit;
+                      const usedVal = provider.quota.used;
+                      const remVal = provider.quota.remaining;
+                      const limVal = provider.quota.limit;
+                      const pct = provider.quota.percentUsed;
+                      return (
+                        <li key={provider.id} className="space-y-1.5 px-3 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-medium">{provider.name}</span>
+                              <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] text-ok">
+                                {provider.id === primaryId ? 'Primary' : `Fallback ${fallbackRanks.get(provider.id) ?? ''}`}
+                              </span>
+                              {provider.isExternal && <span className="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] text-brand">External</span>}
+                              {providerLocked(provider.id) && <span className="rounded-full bg-signal-tint px-2 py-0.5 text-[11px] text-signal-ink">Locked · top up</span>}
+                              <code className="text-[11px] text-muted">{provider.model}</code>
+                            </div>
+                            <a className="font-medium text-brand hover:underline" href={provider.dashboardUrl} target="_blank" rel="noreferrer">
+                              Dashboard <ExternalLink size={11} className="inline -mt-0.5" />
+                            </a>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                            <span>
+                              <span className="text-muted">Used: </span>
+                              <strong>
+                                {usedVal !== null && usedVal !== undefined
+                                  ? formatQuotaValue(usedVal, unit)
+                                  : `${formatNum(provider.usage.tokensTotal)} tok`}
+                              </strong>
+                            </span>
+                            <span>
+                              <span className="text-muted">Remaining: </span>
+                              <strong>
+                                {remVal !== null && remVal !== undefined
+                                  ? formatQuotaValue(remVal, unit)
+                                  : 'N/A (check dashboard)'}
+                              </strong>
+                              {limVal !== null && limVal !== undefined ? <span className="text-muted"> / {formatQuotaValue(limVal, unit)}</span> : null}
+                            </span>
+                            <span className="text-muted">
+                              Today: {provider.usage.todayCalls} calls · {formatNum(provider.usage.todayTokens)} tok
+                            </span>
+                            <span className="text-muted">
+                              Month: {provider.usage.calls} calls · {formatNum(provider.usage.tokensTotal)} tok · {formatUsd(provider.usage.costUsd)}
+                            </span>
+                          </div>
+
+                          {pct !== null && pct !== undefined && (
+                            <div className="flex items-center gap-2">
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-panel2">
+                                <div
+                                  className={pct >= 90 ? 'h-full bg-danger' : pct >= 70 ? 'h-full bg-signal' : 'h-full bg-brand'}
+                                  style={{ width: `${Math.min(100, Math.max(2, pct))}%` }}
+                                />
+                              </div>
+                              <span className="text-[11px] tabular-nums text-muted">{pct}% used</span>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {unconfiguredRows.length > 0 && (
+                  <p className="text-xs text-faint">
+                    Not configured ({unconfiguredRows.length}): {unconfiguredRows.map((p) => p.name).join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
+          </Card>
+          {admin && (
+            <Card
+              title="External & Custom API Keys"
+              hint="Add any OpenAI-compatible API key or override a built-in provider key for this workspace (NVIDIA NIM, OpenAI, Groq, Together, Mistral, DeepSeek, OpenRouter, or custom HTTPS endpoint). Stored encrypted with AES-256-GCM."
+            >
+              <div className="space-y-4">
+                <form
+                  className="grid gap-3 rounded-md border border-line bg-panel2 p-3 sm:grid-cols-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()) return;
+                    saveExternalKey.mutate({
+                      providerId: extProviderId.trim() || undefined,
+                      name: extName.trim(),
+                      baseUrl: extBaseUrl.trim(),
+                      apiKey: extApiKey.trim(),
+                      defaultModel: extDefaultModel.trim() || null,
+                    });
+                  }}
+                >
+                  <Field label="Provider preset">
+                    <Select value={extPreset} onChange={(e) => applyExtPreset(e.target.value)}>
+                      {PROVIDER_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Display name">
+                    <Input value={extName} onChange={(e) => setExtName(e.target.value)} placeholder="e.g. Groq Production" required />
+                  </Field>
+                  <Field label="Base URL (HTTPS)">
+                    <Input value={extBaseUrl} onChange={(e) => setExtBaseUrl(e.target.value)} placeholder="https://api.groq.com/openai/v1" required />
+                  </Field>
+                  <Field label="Default model" optional>
+                    <Input value={extDefaultModel} onChange={(e) => setExtDefaultModel(e.target.value)} placeholder="e.g. llama-3.3-70b-versatile" />
+                  </Field>
+                  <Field label="API key" className="sm:col-span-2">
+                    <Input type="password" autoComplete="off" spellCheck={false} value={extApiKey} onChange={(e) => setExtApiKey(e.target.value)} placeholder="Paste your API key…" required />
+                  </Field>
+                  <div className="flex flex-wrap gap-2 sm:col-span-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      icon={<FlaskConical size={15} />}
+                      disabled={!extApiKey.trim() || providerLocked(extProviderId)}
+                      onClick={() => {
+                        const preset = PROVIDER_PRESETS.find((x) => x.id === extPreset);
+                        loadIntoPlayground({
+                          providerId: extProviderId.trim() || undefined,
+                          providerType: preset?.providerType ?? 'openai',
+                          baseUrl: extBaseUrl.trim(),
+                          apiKey: extApiKey.trim(),
+                          model: extDefaultModel.trim() || undefined,
+                          autoProbe: true,
+                        });
+                      }}
+                    >
+                      Test in Playground
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      icon={<Plus size={15} />}
+                      loading={saveExternalKey.isPending}
+                      disabled={!extName.trim() || !extBaseUrl.trim() || !extApiKey.trim()}
+                    >
+                      Save Encrypted Key
+                    </Button>
+                  </div>
+                </form>
+
+                {externalKeysQuery.data?.keys?.length ? (
+                  <ul className="divide-y divide-line rounded-md border border-line">
+                    {externalKeysQuery.data.keys.map((item) => (
+                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 font-medium">
+                            <span>{item.name}</span>
+                            <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-muted">{item.maskedKey}</span>
+                            <span className="rounded bg-brand-tint px-1.5 py-0.5 text-[11px] text-brand">
+                              {item.isCustom ? `custom:${item.providerId}` : `override:${item.providerId}`}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-muted">
+                            {item.baseUrl}
+                            {item.defaultModel ? ` · Default: ${item.defaultModel}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<FlaskConical size={13} />}
+                            onClick={() => loadIntoPlayground({ providerId: item.providerId, model: item.defaultModel ?? undefined, autoProbe: true })}
+                            disabled={providerLocked(item.providerId)}
+                          >
+                            Test
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => saveProvider.mutate({ provider: item.providerId, model: item.defaultModel || null })}
+                            disabled={providerLocked(item.providerId)}
+                          >
+                            Use
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-danger hover:text-danger"
+                            icon={<Trash2 size={13} />}
+                            onClick={async () => {
+                              if (await confirm({ title: 'Remove external key?', body: `Remove ${item.name} (${item.maskedKey}) from this workspace?`, confirm: 'Remove', danger: true })) {
+                                removeExternalKey.mutate(item.id);
+                              }
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted">No workspace external keys saved yet. Keys set up by the server still apply unless you override them.</p>
+                )}
+              </div>
+            </Card>
+          )}
+
+          {admin && (
+            <Card
+              title="API Key & Model Playground"
+              hint="Test any saved provider OR paste an external API key to scan which models actually work, inspect latency and errors, and run a live prompt (including JSON mode and tool calling) before saving."
+            >
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant={pgMode === 'saved' ? 'primary' : 'secondary'}
+                    onClick={() => setPgMode('saved')}
+                  >
+                    Saved provider
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={pgMode === 'external' ? 'primary' : 'secondary'}
+                    onClick={() => setPgMode('external')}
+                  >
+                    External key (test before saving)
+                  </Button>
+                </div>
+
+                {pgMode === 'saved' ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Provider">
+                      <Select
+                        value={pgSavedProvider}
+                        onChange={(e) => {
+                          setPgSavedProvider(e.target.value);
+                          setPgModel('');
+                          setPgProbeResult(null);
+                        }}
+                      >
+                        <option value="">Select configured provider…</option>
+                        {providerRows
+                          .filter((p) => p.configured)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                              {p.isExternal ? ' (External)' : ''}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                    <Field label="Model ID" optional hint="Pick from scanned working models or type any model ID.">
+                      <Input
+                        value={pgModel}
+                        onChange={(e) => setPgModel(e.target.value)}
+                        placeholder={
+                          pgProbeResult?.workingModels[0]?.model ||
+                          modelCatalog.data?.providers.find((p) => p.id === pgSavedProvider)?.defaultModel ||
+                          'Auto / first working model'
+                        }
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="API format">
+                      <Select value={pgProviderType} onChange={(e) => setPgProviderType(e.target.value as 'openai' | 'google')}>
+                        <option value="openai">OpenAI-compatible (/v1/chat/completions)</option>
+                        <option value="google">Google Gemini (generativelanguage)</option>
+                      </Select>
+                    </Field>
+                    <Field label={pgProviderType === 'google' ? 'Custom endpoint (optional)' : 'Base URL (HTTPS)'}>
+                      <Input
+                        value={pgBaseUrl}
+                        onChange={(e) => setPgBaseUrl(e.target.value)}
+                        placeholder={pgProviderType === 'google' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com/v1'}
+                      />
+                    </Field>
+                    <Field label="API key">
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={pgApiKey}
+                        onChange={(e) => setPgApiKey(e.target.value)}
+                        placeholder="Paste key to test without saving yet…"
+                      />
+                    </Field>
+                    <Field label="Model ID" optional hint="Leave blank to auto-scan available models.">
+                      <Input value={pgModel} onChange={(e) => setPgModel(e.target.value)} placeholder="e.g. gpt-4o-mini or gemini-2.5-flash" />
+                    </Field>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    icon={<Search size={15} />}
+                    loading={pgProbe.isPending}
+                    disabled={(pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
+                    onClick={() => {
+                      const payload =
+                        pgMode === 'saved'
+                          ? { providerId: pgSavedProvider, model: pgModel.trim() || undefined }
+                          : {
+                              providerType: pgProviderType,
+                              baseUrl: pgBaseUrl.trim() || undefined,
+                              apiKey: pgApiKey.trim(),
+                              model: pgModel.trim() || undefined,
+                            };
+                      pgProbe.mutate(payload);
+                    }}
+                  >
+                    Scan Working Models
+                  </Button>
+                  {pgMode === 'external' && pgApiKey.trim() && (
+                    <Button
+                      variant="secondary"
+                      icon={<Plus size={15} />}
+                      loading={saveExternalKey.isPending}
+                      onClick={() =>
+                        saveExternalKey.mutate({
+                          providerId: pgProviderType === 'google' ? 'google' : undefined,
+                          name: pgProviderType === 'google' ? 'Google Gemini (Custom)' : (pgBaseUrl.replace(/^https?:\/\//, '').split('/')[0] || 'Custom API'),
+                          baseUrl: pgProviderType === 'google' ? pgBaseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta' : pgBaseUrl.trim(),
+                          apiKey: pgApiKey.trim(),
+                          defaultModel: pgModel.trim() || pgProbeResult?.workingModels[0]?.model || null,
+                        })
+                      }
+                    >
+                      Save key to workspace
+                    </Button>
+                  )}
+                </div>
+
+                {pgProbeResult && (
+                  <div className="space-y-2 rounded-md border border-line bg-panel2 p-3" data-testid="playground-probe-result">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium">
+                        {pgProbeResult.workingModels.length} working / {pgProbeResult.totalTested} tested
+                        {pgProbeResult.allDiscoveredCount > pgProbeResult.totalTested ? ` (out of ${pgProbeResult.allDiscoveredCount} listed)` : ''}
+                      </span>
+                      <span className={pgProbeResult.ok ? 'text-ok' : 'text-danger'}>
+                        {pgProbeResult.ok ? 'Working models ready' : 'No working models responded'}
+                      </span>
+                    </div>
+                    {pgProbeResult.workingModels.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pgProbeResult.workingModels.map((m) => (
+                          <button
+                            key={m.model}
+                            type="button"
+                            onClick={() => setPgModel(m.model)}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-xs transition ${
+                              pgModel === m.model
+                                ? 'border-brand bg-brand-tint text-brand'
+                                : 'border-line bg-panel text-text hover:border-brand'
+                            }`}
+                          >
+                            <CheckCircle2 size={12} className="text-ok" />
+                            <span>{m.model}</span>
+                            <span className="text-[10px] text-muted">{m.latencyMs}ms</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {pgProbeResult.failedModels.length > 0 && (
+                      <details className="text-xs text-muted">
+                        <summary className="cursor-pointer select-none hover:text-text">
+                          {pgProbeResult.failedModels.length} unavailable / filtered model{pgProbeResult.failedModels.length === 1 ? '' : 's'}
+                        </summary>
+                        <ul className="mt-1.5 space-y-1">
+                          {pgProbeResult.failedModels.map((m) => (
+                            <li key={m.model} className="flex items-start gap-1.5">
+                              <XCircle size={12} className="mt-0.5 shrink-0 text-danger" />
+                              <span>
+                                <span className="font-mono">{m.model}</span>: {m.reason}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-3 border-t border-line pt-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="System instruction" optional>
+                      <Input value={pgSystem} onChange={(e) => setPgSystem(e.target.value)} placeholder="Optional system prompt…" />
+                    </Field>
+                    <Field label="Temperature">
+                      <Select value={pgTemperature} onChange={(e) => setPgTemperature(e.target.value)}>
+                        <option value="0">0.0 (Deterministic)</option>
+                        <option value="0.3">0.3 (Balanced)</option>
+                        <option value="0.7">0.7 (Creative)</option>
+                        <option value="1">1.0 (Exploratory)</option>
+                      </Select>
+                    </Field>
+                  </div>
+                  <Field label="Test prompt">
+                    <Textarea rows={3} value={pgPrompt} onChange={(e) => setPgPrompt(e.target.value)} placeholder="Enter a prompt to test this key and model…" />
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input type="checkbox" checked={pgJson} onChange={(e) => setPgJson(e.target.checked)} />
+                      <span>JSON response mode</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input type="checkbox" checked={pgTestTools} onChange={(e) => setPgTestTools(e.target.checked)} />
+                      <span>Test tool calling (ping_tool)</span>
+                    </label>
+                    <Button
+                      className="ml-auto"
+                      variant="primary"
+                      icon={<Play size={15} />}
+                      loading={pgRun.isPending}
+                      disabled={!pgPrompt.trim() || (pgMode === 'saved' ? !pgSavedProvider : !pgApiKey.trim()) || providerLocked(pgMode === 'saved' ? pgSavedProvider : pgProviderType === 'google' ? 'google' : 'custom')}
+                      onClick={() => {
+                        const base =
+                          pgMode === 'saved'
+                            ? { providerId: pgSavedProvider, model: pgModel.trim() || undefined }
+                            : {
+                                providerType: pgProviderType,
+                                baseUrl: pgBaseUrl.trim() || undefined,
+                                apiKey: pgApiKey.trim(),
+                                model: pgModel.trim() || undefined,
+                              };
+                        pgRun.mutate({
+                          ...base,
+                          system: pgSystem.trim() || undefined,
+                          prompt: pgPrompt.trim(),
+                          temperature: Number(pgTemperature),
+                          json: pgJson,
+                          testTools: pgTestTools,
+                        });
+                      }}
+                    >
+                      Run Test Prompt
+                    </Button>
+                  </div>
+                </div>
+
+                {pgRunResult && (
+                  <div
+                    data-testid="playground-run-result"
+                    className={`rounded-md border p-3 text-xs ${
+                      pgRunResult.ok ? 'border-ok/40 bg-ok/5' : 'border-danger/40 bg-danger/5'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                      <span>
+                        {pgRunResult.ok ? '✅ Success' : '❌ Failed'} · {pgRunResult.name} (<code>{pgRunResult.model}</code>)
+                      </span>
+                      <span className="text-muted">
+                        {pgRunResult.latencyMs} ms
+                        {pgRunResult.usage ? ` · ${pgRunResult.usage.tokensIn} in / ${pgRunResult.usage.tokensOut} out` : ''}
+                      </span>
+                    </div>
+                    {pgRunResult.ok ? (
+                      <div className="mt-2 space-y-2">
+                        {pgRunResult.text && (
+                          <pre className="whitespace-pre-wrap rounded border border-line bg-panel p-2.5 font-sans text-sm text-text">
+                            {pgRunResult.text}
+                          </pre>
+                        )}
+                        {pgRunResult.toolCalls && pgRunResult.toolCalls.length > 0 && (
+                          <div>
+                            <p className="mb-1 font-medium text-muted">Tool calls emitted:</p>
+                            <pre className="overflow-x-auto rounded border border-line bg-panel p-2 font-mono text-[11px]">
+                              {JSON.stringify(pgRunResult.toolCalls, null, 2)}
+                            </pre>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mt-1.5 text-danger">
+                        {pgRunResult.status ? `HTTP ${pgRunResult.status} · ` : ''}
+                        {pgRunResult.error || 'Provider call failed.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PauseCircle, PlayCircle, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useSession, useWs } from '../../lib/session';
 import { useAction } from '../../lib/query';
 import { Button, Field, Input, Select, Textarea } from '../../ui/kit';
@@ -40,10 +40,6 @@ export function WorkspaceTab() {
       refresh();
       void session.refresh();
     },
-  });
-  const pause = useAction((p: boolean) => api.post(p ? '/pause' : '/resume'), {
-    success: (_r, p) => (p ? 'Everything is paused.' : 'Your team is back to work.'),
-    onSuccess: () => refresh(),
   });
   const remove = useAction(() => api.del('/', { confirmName }), {
     onSuccess: async () => {
@@ -103,20 +99,6 @@ export function WorkspaceTab() {
       </form>
 
       <BrandCard />
-
-      {admin && (
-        <Card
-          title={ws.paused ? 'Your AI team is paused' : 'Pause everything'}
-          hint="An emergency brake. No employee replies, acts or runs automations while paused. Incoming messages are still kept in your inbox."
-          footer={
-            <Button variant={ws.paused ? 'primary' : 'secondary'} icon={ws.paused ? <PlayCircle size={16} /> : <PauseCircle size={16} />} loading={pause.isPending} onClick={() => pause.mutate(!ws.paused)}>
-              {ws.paused ? 'Resume work' : 'Pause all work'}
-            </Button>
-          }
-        >
-          <p className="text-sm">{ws.paused ? 'Nothing is running right now.' : 'Everything is running normally.'}</p>
-        </Card>
-      )}
 
       {role === 'owner' && (
         <Card
