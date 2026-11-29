@@ -1325,6 +1325,25 @@ export class LlmGateway {
   }
 
   /** Metered call: enforces kill switch + budgets before, records usage after. */
+  /** Longest one request to an AI provider may take. A provider that never answers is treated as unavailable, so the next one is tried and nothing hangs. */
+  callTimeoutMs = 100_000;
+
+  private async timed<T>(work: Promise<T>, label: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new LlmError(`${label} did not answer in time.`, 'unavailable')), this.callTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      work.catch(() => undefined); // a late failure of the abandoned request must not surface as an unhandled rejection
+    }
+  }
+
   async generate(meta: LlmMeta, req: LlmRequest): Promise<LlmResponse & { costUsd: number }> {
     this.usage.assertCanSpend(meta.workspaceId, meta.agentId);
     const configuredChain = this.providerChain(meta.workspaceId, req.tier, meta.preferredProvider, meta.preferredModel);
@@ -1339,7 +1358,7 @@ export class LlmGateway {
       if (item.id === 'google') {
         try {
           const providerReq = item.modelOverride ? { ...req, model: item.modelOverride } : req;
-          res = await item.provider.generate(providerReq);
+          res = await this.timed(item.provider.generate(providerReq), item.config.name);
           routedVia = item.id;
           this.markModelWorking(meta.workspaceId, 'google', item.modelOverride || res.model);
           break;
@@ -1359,7 +1378,7 @@ export class LlmGateway {
       const candidates = this.candidateModelsFor(meta.workspaceId, item.id, item.config, item.config.model, 3);
       for (const model of candidates) {
         try {
-          res = await item.provider.generate({ ...req, model });
+          res = await this.timed(item.provider.generate({ ...req, model }), item.config.name);
           routedVia = item.id;
           this.markModelWorking(meta.workspaceId, item.id, model);
           if (res.model && res.model !== model) this.markModelWorking(meta.workspaceId, item.id, res.model);

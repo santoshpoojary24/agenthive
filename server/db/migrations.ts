@@ -1233,4 +1233,13 @@ CREATE TABLE auth_otp_send_limits (
 ALTER TABLE auth_otp_send_limits ADD COLUMN last_sent_at TEXT;
 `,
   },
+  {
+    id: 27,
+    name: 'conversation_routing_note',
+    sql: `
+-- Why the AI did or did not answer the latest customer message, in plain words, shown in the Inbox.
+ALTER TABLE conversations ADD COLUMN routing_note TEXT;
+ALTER TABLE conversations ADD COLUMN routing_at TEXT;
+`,
+  },
 ];

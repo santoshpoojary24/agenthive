@@ -13,7 +13,7 @@ export const DAYS: { key: Day; label: string }[] = [
 ];
 
 export interface FeatureSettings {
-  routing: { slaMinutes: number };
+  routing: { slaMinutes: number; aiResumeHours: number };
   copilot: { autoSuggest: boolean };
   followups: { enabled: boolean; afterHours: number; max: number; agentId: string | null };
   booking: {

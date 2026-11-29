@@ -179,7 +179,8 @@ describe('the YouTube Shorts pipeline, end to end', () => {
     assert.match(summary, /PRIVATE/);
 
     // the person can watch the video before deciding
-    const mediaId = /media\/(med_\w+)/.exec(summary)![1]!;
+    // ids are base64url, so they can contain "-" as well as letters, digits and "_"
+    const mediaId = /media\/(med_[\w-]+)/.exec(summary)![1]!;
     const view = await admin.client.raw('GET', `/api/w/${admin.wid}/media/${mediaId}`);
     assert.equal(view.status, 200);
     assert.equal(view.headers.get('content-type'), 'video/mp4');

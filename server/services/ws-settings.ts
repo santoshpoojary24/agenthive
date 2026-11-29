@@ -10,7 +10,7 @@ export interface Hours {
 
 /** Every "how should this workspace behave" switch added with the team-productivity features, with safe defaults. */
 export interface FeatureSettings {
-  routing: { slaMinutes: number };
+  routing: { slaMinutes: number; aiResumeHours: number };
   copilot: { autoSuggest: boolean };
   followups: { enabled: boolean; afterHours: number; max: number; agentId: string | null };
   booking: {
@@ -30,7 +30,7 @@ export interface FeatureSettings {
 
 const weekday: Hours = { open: '09:00', close: '18:00' };
 export const DEFAULTS: FeatureSettings = {
-  routing: { slaMinutes: 30 },
+  routing: { slaMinutes: 30, aiResumeHours: 12 },
   copilot: { autoSuggest: true },
   followups: { enabled: false, afterHours: 4, max: 1, agentId: null },
   booking: {

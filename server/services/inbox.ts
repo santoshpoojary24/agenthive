@@ -12,6 +12,7 @@ import type { PeopleService } from './people.ts';
 import { assess, isOptOut, slaLimitMinutes } from './priority.ts';
 import type { WsSettings } from './ws-settings.ts';
 import type { ConnectionRow, ConnectionService } from './connections.ts';
+import type { RouteReport } from './automations/service.ts';
 import type { JobQueue } from './queue.ts';
 
 /** Which connector action sends a plain-text reply on each channel. */
@@ -26,6 +27,8 @@ export interface InboundResult {
 
 type EventSink = {
   fireAppEvent(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): Promise<number>;
+  /** Like fireAppEvent, but says which workflows listened, which were switched off and which skipped the message. */
+  routeAppEvent?(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): RouteReport;
 };
 
 /** A person sent a reply from the Inbox. Used to learn from corrections. */
@@ -40,6 +43,8 @@ export interface HumanReplyEvent {
 }
 
 export class InboxService {
+  /** Messages being resent right now, so a double click cannot send the same text twice. */
+  private readonly resending = new Set<string>();
   private sink?: EventSink;
   private humanReplyListeners: Array<(e: HumanReplyEvent) => void> = [];
 
@@ -80,6 +85,7 @@ export class InboxService {
     const now = nowIso();
     const threadId = ev.threadId || senderId;
 
+    let resumedAfter = 0;
     const result = this.db.tx(() => {
       let contact = this.db.get<any>('SELECT * FROM contacts WHERE workspace_id = ? AND channel = ? AND external_id = ?', ws, channel, senderId);
       if (!contact) {
@@ -107,6 +113,19 @@ export class InboxService {
           now,
         );
         conv = { id, handler: 'ai' };
+      } else if (conv.handler === 'human' && !conv.escalated_at) {
+        // A chat a person stepped into (typing in the Instagram app counts) comes back to the AI after a quiet spell, so one
+        // reply from the team months ago does not silence the AI for ever. A chat the AI itself handed over never comes back by itself.
+        const hours = this.wsSettings.section(ws, 'routing').aiResumeHours;
+        if (hours > 0) {
+          const lastTeam = this.db.get<{ at: string | null }>(`SELECT MAX(created_at) AS at FROM messages WHERE conversation_id = ? AND direction = 'out' AND sender IN ('human','external')`, conv.id)?.at;
+          const quietSince = Date.parse(lastTeam ?? conv.last_message_at ?? conv.created_at);
+          if (Number.isFinite(quietSince) && Date.now() - quietSince > hours * 3_600_000) {
+            this.db.run(`UPDATE conversations SET handler = 'ai', waiting_since = NULL, sla_alerted_at = NULL WHERE id = ?`, conv.id);
+            conv = { ...conv, handler: 'ai', waiting_since: null };
+            resumedAfter = hours;
+          }
+        }
       }
       // The same customer message can arrive twice by two routes (Meta's webhook and our own polling) under different
       // ids. Polled messages carry the same text at the same moment, so treat that as the same message.
@@ -165,10 +184,12 @@ export class InboxService {
       await Promise.race([lookup, new Promise((r) => setTimeout(r, 2000).unref())]);
     }
 
+    // Work out, and write down, what happens to this message, so the Inbox can always say why nobody answered.
+    let note: string;
     if (result.handler === 'ai' && this.sink) {
       const contact = this.db.get<any>('SELECT * FROM contacts WHERE workspace_id = ? AND channel = ? AND external_id = ?', ws, channel, senderId);
       const history = this.recentTranscript(result.conversationId, 12);
-      await this.sink.fireAppEvent({
+      const event = {
         workspaceId: ws,
         connectionId: connection.id,
         provider: channel,
@@ -183,9 +204,39 @@ export class InboxService {
           receivedAt: ev.receivedAt,
           history,
         },
-      });
+      };
+      try {
+        if (this.sink.routeAppEvent) {
+          const r = this.sink.routeAppEvent(event);
+          note = this.describeRouting(ws, channel, r, resumedAfter);
+        } else {
+          const n = await this.sink.fireAppEvent(event);
+          note = n ? 'A workflow is answering this message.' : 'No workflow started for this message.';
+        }
+      } catch (e) {
+        this.log.error('could not start workflows for a customer message', { conversation: result.conversationId, error: (e as Error).message });
+        note = `The message arrived, but starting the workflow failed: ${(e as Error).message.slice(0, 160)}`;
+      }
+    } else {
+      note = 'The AI is paused in this chat because a team member is handling it. Switch the chat back to AI (top right) and the AI answers the next message.';
     }
+    this.db.run('UPDATE conversations SET routing_note = ?, routing_at = ? WHERE id = ?', note, nowIso(), result.conversationId);
     return { conversationId: result.conversationId, messageId: result.messageId, duplicate: false, handler: result.handler };
+  }
+
+  /** One plain sentence saying what became of a customer message; also warns the team when nothing is set up to answer. */
+  private describeRouting(ws: string, channel: string, r: RouteReport, resumedAfter: number): string {
+    const where = channel === 'instagram' ? 'Instagram' : channel === 'whatsapp' ? 'WhatsApp' : channel === 'telegram' ? 'Telegram' : channel;
+    const back = resumedAfter ? `The AI took this chat back after ${resumedAfter} hours without a team reply. ` : '';
+    if (r.started) return `${back}Workflow “${r.startedNames.join('”, “')}” is answering this message.`;
+    if (r.duplicates && !r.skippedByKeyword.length) return `${back}This message was already handled.`;
+    if (r.listening && r.skippedByKeyword.length === r.listening) return `${back}The workflow “${r.skippedByKeyword[0]}” only starts when the message contains certain words, and this one does not. Clear the “contains” box in its first step to answer everything.`;
+    if (r.switchedOff.length) {
+      this.notifications.create({ workspaceId: ws, kind: 'inbox', title: `A customer wrote on ${where}, but the workflow that answers is switched off`, body: `Switch on “${r.switchedOff[0]}” in Automations so the AI can reply.`, link: '/automations', dedupe: true });
+      return `${back}Nothing answered: the workflow “${r.switchedOff[0]}” is switched off. Switch it on in Automations.`;
+    }
+    this.notifications.create({ workspaceId: ws, kind: 'inbox', title: `A customer wrote on ${where}, but nothing is set up to answer`, body: 'Open Automations and use the template “AI replies to customer messages” for this account.', link: '/automations', dedupe: true });
+    return `${back}Nothing answered: no workflow listens for ${where} messages on this account. In Automations, use the template “AI replies to customer messages”.`;
   }
 
   /** Last N messages as plain text so employees see the conversation, not just the latest line. */
@@ -461,6 +512,45 @@ export class InboxService {
         now,
       );
       throw e;
+    }
+  }
+  /**
+   * Sends a reply that failed ("Not delivered") again, using the saved text. The same message turns into "sent" on success,
+   * or keeps its failed state with the newest reason, so nothing is duplicated in the thread.
+   */
+  async resendFailed(workspaceId: string, conversationId: string, messageId: string, by: { type: 'agent' | 'human'; id?: string; name?: string }) {
+    const msg = this.db.get<{ id: string; text: string; status: string; direction: string }>(
+      `SELECT id, text, status, direction FROM messages WHERE id = ? AND conversation_id = ? AND workspace_id = ?`,
+      messageId,
+      conversationId,
+      workspaceId,
+    );
+    if (!msg || msg.direction !== 'out') throw notFound('Message');
+    if (msg.status !== 'failed') throw conflict('This message was already delivered.');
+    if (this.resending.has(messageId)) throw conflict('This message is already being sent.');
+    const conv = this.db.get<any>(
+      `SELECT c.*, ct.external_id AS contact_external_id FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.id = ? AND c.workspace_id = ?`,
+      conversationId,
+      workspaceId,
+    );
+    if (!conv) throw notFound('Conversation');
+    const action = SEND_ACTION[conv.channel];
+    if (!action) throw badRequest(`Replies are not supported on ${conv.channel}.`);
+    if (!conv.connection_id) throw conflict('The app connection for this conversation was removed. Reconnect it to reply.');
+    this.resending.add(messageId);
+    try {
+      const result: any = await this.connections.runAction(conv.connection_id, action, { recipient_id: conv.contact_external_id, text: msg.text });
+      const externalId = result?.messageIds?.[0] ?? result?.messageId ?? null;
+      const now = nowIso();
+      this.db.run(`UPDATE messages SET status = 'sent', error = NULL, external_id = ?, created_at = ? WHERE id = ?`, externalId ? String(externalId) : null, now, messageId);
+      this.db.run(`UPDATE conversations SET last_message_at = ?, last_preview = ?, unread_count = 0, waiting_since = NULL, sla_alerted_at = NULL WHERE id = ?`, now, msg.text.slice(0, 140), conversationId);
+      this.audit.log({ workspaceId, actor: { type: 'user', id: by.id, name: by.name }, action: 'inbox.reply_resent', target: { type: 'conversation', id: conversationId }, detail: { channel: conv.channel, chars: msg.text.length } });
+      return { messageId, externalId, sent: true };
+    } catch (e) {
+      this.db.run(`UPDATE messages SET error = ? WHERE id = ?`, (e as Error).message.slice(0, 500), messageId);
+      throw e;
+    } finally {
+      this.resending.delete(messageId);
     }
   }
 }

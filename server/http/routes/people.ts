@@ -17,7 +17,7 @@ const E164 = z
   .refine((v) => /^\+[1-9]\d{7,14}$/.test(v), 'Write the number with the country code, like +919876543210.');
 
 const SettingsPatch = z.object({
-  routing: z.object({ slaMinutes: z.number().int().min(1).max(1440) }).partial().optional(),
+  routing: z.object({ slaMinutes: z.number().int().min(1).max(1440), aiResumeHours: z.number().int().min(0).max(720) }).partial().optional(),
   copilot: z.object({ autoSuggest: z.boolean() }).partial().optional(),
   followups: z.object({ enabled: z.boolean(), afterHours: z.number().min(1).max(23), max: z.number().int().min(1).max(3), agentId: z.string().max(64).nullable() }).partial().optional(),
   booking: z

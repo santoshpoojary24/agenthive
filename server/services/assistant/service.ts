@@ -331,7 +331,7 @@ export class AssistantService {
 
       for (let i = 0; i < MAX_STEPS; i++) {
         if (Date.now() > deadline) throw new AppError(504, 'timeout', 'That took too long. Try a smaller request.');
-        const res = await this.d.llm.generate(meta, { system, messages, tools: decls, tier });
+        const res = await this.generate(meta, { system, messages, tools: decls, tier }, deadline);
         messages.push({ role: 'assistant', text: res.text || undefined, toolCalls: res.toolCalls.length ? res.toolCalls : undefined, raw: res.raw });
         if (!res.toolCalls.length) {
           finalText = res.text;
@@ -357,7 +357,7 @@ export class AssistantService {
       if (!finalText) {
         // Out of steps: ask for a plain summary instead of leaving the person with nothing.
         messages.push({ role: 'user', text: 'You are out of steps. Without using any tools, tell the person plainly what you did and what is still open.' });
-        const wrap = await this.d.llm.generate(meta, { system, messages, tier });
+        const wrap = await this.generate(meta, { system, messages, tier }, deadline + 30_000);
         finalText = wrap.text;
       }
       this.setReply(replyId, { text: finalText.trim() || 'Done.', status: 'done', steps, artifacts });
@@ -368,6 +368,22 @@ export class AssistantService {
       this.setReply(replyId, { text, status: 'error', steps, artifacts });
     }
   }
+
+  /** Asks the model, and tries again (spaced out) when it is only busy. Stops at the deadline so an answer never hangs. */
+  private async generate(meta: Parameters<LlmGateway['generate']>[0], req: Parameters<LlmGateway['generate']>[1], deadline: number) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.d.llm.generate(meta, req);
+      } catch (e) {
+        const wait = Math.min(8_000, this.retryBaseMs * 2 ** (attempt - 1)) + Math.floor(Math.random() * 200);
+        if (!(e instanceof LlmError && e.retryable) || attempt >= 3 || Date.now() + wait > deadline) throw e;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+
+  /** First pause between tries when the model is busy (doubles each time). Tests shorten it. */
+  retryBaseMs = 1_500;
 
   private explain(e: unknown): string {
     if (e instanceof BudgetError) return e.scope === 'paused' ? 'Your AI team is paused, so the Assistant is paused too. Resume it from the top bar and ask again.' : 'Your monthly AI budget is used up. Raise it in Settings → AI budget, then ask again.';

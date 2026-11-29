@@ -185,6 +185,7 @@ export function createServices(config: Config, opts: ContainerOptions = {}): Ser
   const scheduler = new Scheduler({ db, log: log.child({ c: 'scheduler' }), queue, automations, connections, webhooks, approvals, auth }, opts.schedulerTickMs ?? 5000);
 
   scheduler.every('inbox.sla', 30_000, (now) => inbox.checkSla(now));
+  scheduler.every('runs.orphans', 120_000, () => void engine.sweepOrphanedRuns());
   scheduler.every('learning.digest', 3_600_000, (now) => learning.weeklyDigest(now));
   scheduler.every('followups', 300_000, async (now) => void (await followups.run(now)));
   scheduler.every('booking.reminders', 300_000, async (now) => void (await booking.remind(now)));

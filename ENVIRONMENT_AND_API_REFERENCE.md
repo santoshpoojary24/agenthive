@@ -9,7 +9,7 @@ This document provides a complete, production-ready reference for all environmen
 ### 🔴 Critical & Required (Production)
 | Variable | Example Value | Description |
 |---|---|---|
-| `APP_SECRET` | `e7Wk9xL2pQ5vR8mY1zT4cA6sD0fH3jG8bN5mV7xZ2wK9rT4y` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
+| `APP_SECRET` | `<random value, see below>` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
 | `APP_URL` | `https://agenthive-dy89.onrender.com` | Public base URL without trailing slash. Used for OAuth redirects and webhook routing. |
 | `NODE_ENV` | `production` | Enforces production security headers, HTTPS cookie flags, and strict error handling. |
 
@@ -41,9 +41,9 @@ NODE_ENV=production
 TRUST_PROXY=true
 ALLOW_SIGNUP=true
 APP_URL=https://agenthive-dy89.onrender.com
-APP_SECRET=e7Wk9xL2pQ5vR8mY1zT4cA6sD0fH3jG8bN5mV7xZ2wK9rT4y
+APP_SECRET=<generate with: openssl rand -base64 48>
 GOOGLE_CLIENT_ID=47286146441-ntothomc2euqch6aj313u21k8tdac8vv.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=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
+GOOGLE_CLIENT_SECRET=<from Google Cloud Console → Credentials>
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 

@@ -40,8 +40,19 @@ export function splitForInstagram(text: string, maxBytes = 950): string[] {
   return out;
 }
 
+/** Marks an error that means "this server could not reach Instagram", as opposed to Instagram saying no. */
+export const IG_UNREACHABLE = 'ig_unreachable';
+
 function friendlyGraphError(e: unknown): Error {
   if (!(e instanceof UpstreamError)) return e as Error;
+  if (e.status === 0) {
+    // 503 + a code ending in "unreachable" is treated as temporary everywhere (job queue, workflow retries).
+    return new AppError(
+      503,
+      IG_UNREACHABLE,
+      `Instagram could not be reached from this server: ${e.networkReason ?? e.message}${e.networkCode ? ` [${e.networkCode}]` : ''}. This is a connection problem, not your account or token. Try again in a minute.`,
+    );
+  }
   const body: any = e.body;
   const code = body?.error?.code;
   const sub = body?.error?.error_subcode;
@@ -474,6 +485,16 @@ async function diagnoseInstagram(ctx: ActionContext): Promise<CheckStep[]> {
       }
     }
   } catch (e) {
+    if (e instanceof AppError && e.code === IG_UNREACHABLE) {
+      steps.push({
+        key: 'network',
+        title: 'Reaching Instagram from this server',
+        status: 'fail',
+        detail: e.message,
+        fix: 'Your token is not the problem. This server could not open a connection to Instagram. Wait a minute and press Test again. If it keeps failing, restart the service, check your hosting provider’s status page and logs for blocked or failing outgoing connections, and copy the code in square brackets so it can be diagnosed.',
+      });
+      return steps;
+    }
     const fix = usesFacebookGraph(ctx)
       ? 'Generate a new Unified Login or Facebook User token with the required Instagram messaging permissions, then reconnect.'
       : 'Generate a new token in Meta for Developers → your app → Instagram → API setup with Instagram login → Generate token, then connect again.';

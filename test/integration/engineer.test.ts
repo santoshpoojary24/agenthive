@@ -290,6 +290,29 @@ describe('stopping, failing and retrying', () => {
     assert.ok(evs.some((e) => e.agent === 'System' && /busy/i.test(e.text) && /Trying again/.test(e.text)));
   });
 
+  it('cuts off a model that goes silent instead of hanging, then carries on by itself and says so in the chat', async () => {
+    resetTeam();
+    h.svc.llm.callTimeoutMs = 80;
+    try {
+      const inner = h.llm.fallback;
+      let silent = true;
+      h.llm.fallback = (req, n) => {
+        if (silent) {
+          silent = false;
+          return new Promise<string>(() => undefined); // the first call never answers
+        }
+        return inner(req, n);
+      };
+      const id = await start();
+      await waitStatus(id, 'done', 30_000);
+      const evs = await allEvents(id);
+      assert.ok(evs.some((e) => e.agent === 'System' && /did not answer in time/.test(e.text) && /Trying again/.test(e.text)), 'the chat explains the pause');
+      assert.ok((await files(id)).length > 0, 'the build still produced its files');
+    } finally {
+      h.svc.llm.callTimeoutMs = 100_000;
+    }
+  });
+
   it('fails with the real reason when the key is rejected, then continues from the same step after Retry', async () => {
     resetTeam();
     h.llm.failNext = new LlmError('Google rejected the API key. Check it in Settings → AI.', 'auth');

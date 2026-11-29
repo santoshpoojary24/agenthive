@@ -46,6 +46,18 @@ export interface WebhookRequest {
 const MAX_NODES = 80;
 const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'x-agenthive-secret', 'x-forwarded-for', 'x-real-ip', 'proxy-authorization']);
 
+export interface RouteReport {
+  started: number;
+  startedNames: string[];
+  /** Active workflows that listen to this account and this kind of event. */
+  listening: number;
+  /** Workflows that listen here but are switched off. */
+  switchedOff: string[];
+  skippedByKeyword: string[];
+  /** Runs not started because the same event had already started them. */
+  duplicates: number;
+}
+
 export class AutomationService {
   constructor(
     private readonly deps: NodeDeps,
@@ -510,23 +522,49 @@ export class AutomationService {
     return { runId, duplicate: false, responseMode: mode };
   }
 
-  /** Route an event from a connected app to every active automation listening for it. Returns how many runs started. */
-  async fireAppEvent(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): Promise<number> {
-    const candidates = this.db.all<AutomationRow>(`SELECT * FROM automations WHERE workspace_id = ? AND status = 'active' AND trigger_type = 'trigger.app_event'`, args.workspaceId);
-    let started = 0;
+  /**
+   * Route an event from a connected app to every active automation listening for it, and say what happened.
+   * A workflow points at one connection by id. If that connection was removed and added again (new id), the workflow would
+   * otherwise listen to nothing for ever, so a workflow whose connection no longer exists follows the workspace's only
+   * connection of the same app.
+   */
+  routeAppEvent(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): RouteReport {
+    const all = this.db.all<AutomationRow>(`SELECT * FROM automations WHERE workspace_id = ? AND trigger_type = 'trigger.app_event'`, args.workspaceId);
+    const conns = this.db.all<{ id: string }>('SELECT id FROM connections WHERE workspace_id = ? AND provider = ?', args.workspaceId, args.provider);
+    const alive = new Set(conns.map((c) => c.id));
+    const onlyOne = conns.length === 1 && conns[0]!.id === args.connectionId;
     const text = String(args.payload.text ?? args.payload.subject ?? '');
-    for (const a of candidates) {
+    const report: RouteReport = { started: 0, startedNames: [], listening: 0, switchedOff: [], skippedByKeyword: [], duplicates: 0 };
+    for (const a of all) {
       const cfg = parseJson<Record<string, any>>(a.trigger_config_json, {});
-      if (cfg.connectionId !== args.connectionId || cfg.event !== args.event) continue;
+      if (cfg.event !== args.event) continue;
+      const mine = cfg.connectionId === args.connectionId || (onlyOne && !alive.has(String(cfg.connectionId ?? '')));
+      if (!mine) continue;
+      if (a.status !== 'active') {
+        report.switchedOff.push(a.name);
+        continue;
+      }
+      report.listening++;
       const keywords = String(cfg.contains ?? '')
         .split(',')
         .map((k) => k.trim().toLowerCase())
         .filter(Boolean);
-      if (keywords.length && !keywords.some((k) => text.toLowerCase().includes(k))) continue;
+      if (keywords.length && !keywords.some((k) => text.toLowerCase().includes(k))) {
+        report.skippedByKeyword.push(a.name);
+        continue;
+      }
       const id = this.engine.startRun(a, { type: 'trigger.app_event', payload: { ...args.payload, event: args.event, provider: args.provider, connectionId: args.connectionId } }, { dedupeKey: args.dedupeKey });
-      if (id) started++;
+      if (id) {
+        report.started++;
+        report.startedNames.push(a.name);
+      } else report.duplicates++;
     }
-    return started;
+    return report;
+  }
+
+  /** Same as routeAppEvent, for callers that only need the number of runs started. */
+  async fireAppEvent(args: { workspaceId: string; connectionId: string; provider: string; event: string; payload: Record<string, unknown>; dedupeKey: string }): Promise<number> {
+    return this.routeAppEvent(args).started;
   }
 
   /** A call is over: start every active workflow that listens for that. Returns how many runs started. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { ArrowLeft, Check, CircleAlert, GraduationCap, Inbox as InboxIcon, Search, Send, Sparkles, UserRound } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, GraduationCap, Inbox as InboxIcon, RotateCw, Search, Send, Sparkles, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useWs } from '../lib/session';
 import { useAction, useInvalidate, useWQuery } from '../lib/query';
@@ -197,6 +197,11 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
     invalidate: ['/inbox', '/overview', ''],
     success: (_r, b) => (b.handler === 'ai' ? 'The AI will answer new messages here.' : b.handler === 'human' ? 'The AI will stay quiet in this conversation.' : b.status === 'resolved' ? 'Marked as resolved.' : 'Reopened.'),
   });
+  // Refresh in every case: a failed attempt also updates the reason shown under the message.
+  const resend = useAction((messageId: string) => api.post(`/inbox/${id}/messages/${messageId}/resend`).finally(() => void invalidate('/inbox', '')), {
+    success: 'Delivered.',
+    invalidate: ['/inbox', '/overview', ''],
+  });
   const send = useAction((t: string) => api.post(`/inbox/${id}/reply`, { text: t, draftId: draftId ?? undefined }), {
     invalidate: ['/inbox', '/overview', '/learning', ''],
     onSuccess: () => {
@@ -267,6 +272,16 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
               {c.priorityReason ? `${c.priorityReason}. ` : ''}The AI will not reply here until you hand it back.
             </Notice>
           )}
+          {c.routingNote && c.status === 'open' && !(c.handler === 'human') && /^(Nothing answered|The workflow could not|The message arrived|No workflow|The workflow “)/.test(c.routingNote) && (
+            <Notice tone="danger" className="mb-3" title="The AI did not answer the last message">
+              {c.routingNote}
+            </Notice>
+          )}
+          {c.routingNote && c.handler === 'human' && c.status === 'open' && /^The workflow could not/.test(c.routingNote) && (
+            <Notice tone="danger" className="mb-3" title="The AI did not answer the last message">
+              {c.routingNote}
+            </Notice>
+          )}
           {messages.map((m) => {
             const d = dayLabel(m.createdAt);
             const head = d !== lastDay ? ((lastDay = d), <div key={`d-${m.id}`} className="my-3 text-center text-xs text-faint">{d}</div>) : null;
@@ -292,8 +307,18 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
                       </button>
                     )}
                     {m.status === 'failed' && (
-                      <span className="flex items-center gap-1 text-danger">
+                      <span className="flex items-center gap-1.5 text-danger">
                         <CircleAlert size={12} /> Not delivered
+                        {can('member') && (
+                          <button
+                            type="button"
+                            disabled={resend.isPending}
+                            className="inline-flex items-center gap-1 rounded border border-danger/40 px-1.5 py-0.5 text-[11.5px] font-medium hover:bg-danger/10 disabled:opacity-60"
+                            onClick={() => resend.mutate(m.id)}
+                          >
+                            <RotateCw size={11} aria-hidden className={clsx(resend.isPending && resend.variables === m.id && 'animate-spin')} /> {resend.isPending && resend.variables === m.id ? 'Sending…' : 'Resend'}
+                          </button>
+                        )}
                       </span>
                     )}
                   </span>

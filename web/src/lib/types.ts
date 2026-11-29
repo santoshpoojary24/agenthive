@@ -189,6 +189,9 @@ export interface Conversation {
   overdue?: boolean;
   vip?: boolean;
   personId?: string | null;
+  /** Plain-words reason the AI did or did not answer the latest customer message. */
+  routingNote?: string | null;
+  routingAt?: string | null;
 }
 export interface Person {
   id: string;

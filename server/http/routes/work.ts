@@ -63,6 +63,18 @@ export function workRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
     }),
   );
 
+  /** Sends a "Not delivered" reply again (the same message, so the thread shows no duplicate). */
+  r.post(
+    '/inbox/:id/messages/:messageId/resend',
+    member,
+    h(async (req, res) => {
+      const id = String(req.params.id);
+      svc.inbox.get(req.ws!.id, id);
+      await svc.inbox.resendFailed(req.ws!.id, id, String(req.params.messageId), { type: 'human', id: req.user!.id, name: req.user!.name });
+      res.json(svc.inbox.get(req.ws!.id, id));
+    }),
+  );
+
   /* --------------------------------- approvals --------------------------------- */
   r.get(
     '/approvals',

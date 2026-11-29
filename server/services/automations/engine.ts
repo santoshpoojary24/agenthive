@@ -5,6 +5,7 @@ import { renderDeep, renderString, type Scope } from '../../lib/template.ts';
 import { untrusted } from '../../lib/rows.ts';
 import type { Actor } from '../audit.ts';
 import { BudgetError } from '../usage.ts';
+import { isRetryable } from '../queue.ts';
 import type { ApprovalView } from '../approvals.ts';
 import type { TaskOutcome, TaskRow } from '../agents.ts';
 import type { JobQueue } from '../queue.ts';
@@ -68,6 +69,8 @@ export const loadState = (json: string): RunState => ({ ...freshState(), ...pars
 
 export class Engine {
   private locks = new Map<string, Promise<unknown>>();
+  /** First pause between tries of an AI step (doubles each time). Tests shorten it. */
+  aiRetryBaseMs = 2_000;
 
   constructor(
     private readonly deps: NodeDeps,
@@ -234,6 +237,7 @@ export class Engine {
       const msg = e instanceof Error ? e.message : String(e);
       if (!(e instanceof NodeFailure || e instanceof AppError || e instanceof BudgetError)) log.error('run crashed', { error: (e as Error)?.stack ?? msg });
       this.finalize(runId, 'failed', msg, state);
+      this.noteFailureOnConversation(run, msg);
       this.deps.notifications.create({
         workspaceId: run.workspace_id,
         kind: 'run_failed',
@@ -242,6 +246,42 @@ export class Engine {
         link: `/automations/${run.automation_id}?run=${run.id}`,
       });
     }
+  }
+
+  /** When the run was started by a customer message, tell the team on that chat that the answer did not go out. */
+  private noteFailureOnConversation(run: RunRow, msg: string): void {
+    try {
+      const conversationId = String((parseJson<Record<string, unknown>>(run.trigger_json, {}) as any)?.conversationId ?? '');
+      if (!conversationId || run.mode !== 'live') return;
+      this.deps.db.run(
+        'UPDATE conversations SET routing_note = ?, routing_at = ? WHERE id = ? AND workspace_id = ?',
+        `The workflow could not answer this message: ${msg.slice(0, 220)} Reply yourself, or open the run in Automations to see the step that failed.`,
+        nowIso(),
+        conversationId,
+        run.workspace_id,
+      );
+    } catch {
+      /* a note is a courtesy; never hurt the run for it */
+    }
+  }
+
+  /**
+   * Runs that are marked queued or running but have no job left to carry them (the job ran out of tries, or the server was
+   * killed at the wrong moment) would hang for ever. Fail them clearly so the customer's chat and the history say so.
+   */
+  sweepOrphanedRuns(olderThanMs = 15 * 60_000): number {
+    const cutoff = new Date(Date.now() - olderThanMs).toISOString();
+    const rows = this.deps.db.all<RunRow>(
+      `SELECT * FROM automation_runs r WHERE r.status IN ('queued','running') AND COALESCE(r.started_at, r.created_at) < ?
+         AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND j.type IN ('run.execute','run.resume') AND j.payload_json LIKE '%' || r.id || '%')`,
+      cutoff,
+    );
+    for (const r of rows) {
+      const msg = 'This run was interrupted and could not be finished. Run it again if it still matters.';
+      this.finalize(r.id, 'failed', msg);
+      this.noteFailureOnConversation(r, msg);
+    }
+    return rows.length;
   }
 
   /** @returns 'stopped' when a Stop node ended the run */
@@ -273,7 +313,11 @@ export class Engine {
       renderPrompt: (s: string) => renderString(s, scope, { wrap: (t) => untrusted('data', t) }) as string,
     };
 
-    const maxAttempts = 1 + Math.min(Math.max(Number(node.retries) || 0, 0), 3);
+    // AI steps are safe to repeat and often meet a busy model (rate limit, 503), so they always get a few more tries,
+    // spaced out, even when nobody set “retries” on the step. Steps that send something outside keep the number chosen.
+    const isAi = node.type === 'action.agent' || node.type === 'action.ai';
+    const configured = 1 + Math.min(Math.max(Number(node.retries) || 0, 0), 3);
+    const maxAttempts = isAi ? Math.max(configured, 3) : configured;
     let lastErr: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -281,9 +325,10 @@ export class Engine {
         return this.applyResult(run, graph, state, node, stepId, waitKey, itemScope, result, attempt);
       } catch (e) {
         lastErr = e;
+        const transient = isAi && (isRetryable(e) || (e instanceof AppError && e.code === 'agent_failed' && /rate|quota|busy|unavailable|overloaded|timed? ?out|503|429/i.test(e.message)));
         const retryable = !(e instanceof BudgetError) && !(e instanceof AppError && e.status < 500 && e.status !== 429) && !(e instanceof NodeFailure);
-        if (attempt < maxAttempts && retryable) {
-          await new Promise((r) => setTimeout(r, 400 * 2 ** (attempt - 1)));
+        if (attempt < maxAttempts && (retryable || transient)) {
+          await new Promise((r) => setTimeout(r, (isAi ? this.aiRetryBaseMs : 400) * 2 ** (attempt - 1)));
           continue;
         }
         break;

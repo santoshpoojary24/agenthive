@@ -377,9 +377,13 @@ export function FeaturesTab() {
   const { q, settings, save } = useFeatures();
   const admin = can('admin');
   const [slaDraft, setSlaDraft] = useState<string | null>(null);
+  const [resumeDraft, setResumeDraft] = useState<string | null>(null);
   useEffect(() => {
-    if (settings) setSlaDraft(null);
-  }, [settings?.routing.slaMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (settings) {
+      setSlaDraft(null);
+      setResumeDraft(null);
+    }
+  }, [settings?.routing.slaMinutes, settings?.routing.aiResumeHours]); // eslint-disable-line react-hooks/exhaustive-deps
   const { hash } = useLocation();
   const ready = Boolean(settings);
   useEffect(() => {
@@ -390,6 +394,10 @@ export function FeaturesTab() {
   const sla = slaDraft ?? String(settings.routing.slaMinutes);
   const slaNum = Number(sla);
   const slaValid = Number.isInteger(slaNum) && slaNum >= 1 && slaNum <= 1440;
+  const resume = resumeDraft ?? String(settings.routing.aiResumeHours);
+  const resumeNum = Number(resume);
+  const resumeValid = resume !== '' && Number.isInteger(resumeNum) && resumeNum >= 0 && resumeNum <= 720;
+  const routingChanged = slaNum !== settings.routing.slaMinutes || resumeNum !== settings.routing.aiResumeHours;
   return (
     <div className="space-y-5">
       {!admin && <ReadOnlyNotice />}
@@ -399,7 +407,7 @@ export function FeaturesTab() {
         hint="Chats that need a person are sorted by how urgent they sound, VIPs first. If one waits longer than this, you get a nudge. Urgent chats are nudged in half the time."
         footer={
           admin && (
-            <Button variant="primary" loading={save.isPending} disabled={!slaValid || slaNum === settings.routing.slaMinutes} onClick={() => save.mutate({ routing: { slaMinutes: slaNum } })}>
+            <Button variant="primary" loading={save.isPending} disabled={!slaValid || !resumeValid || !routingChanged} onClick={() => save.mutate({ routing: { slaMinutes: slaNum, aiResumeHours: resumeNum } })}>
               Save
             </Button>
           )
@@ -407,6 +415,9 @@ export function FeaturesTab() {
       >
         <Field label="Nudge me after (minutes)" error={slaValid ? undefined : 'Use a whole number from 1 to 1440.'}>
           <Input className="max-w-[10rem]" inputMode="numeric" value={sla} disabled={!admin} onChange={(e) => setSlaDraft(e.target.value.replace(/[^\d]/g, ''))} />
+        </Field>
+        <Field label="AI takes a chat back after (hours)" hint="When a person has answered a chat (even by typing in the Instagram app) the AI stays quiet in it. If the customer writes again after this many quiet hours, the AI answers again. Chats the AI handed over for a person never come back by themselves. 0 means never." error={resumeValid ? undefined : 'Use a whole number from 0 to 720.'}>
+          <Input className="max-w-[10rem]" inputMode="numeric" value={resume} disabled={!admin} onChange={(e) => setResumeDraft(e.target.value.replace(/[^\d]/g, ''))} />
         </Field>
       </Card>
 

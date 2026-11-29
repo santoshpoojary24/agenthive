@@ -251,16 +251,26 @@ describe('Assistant: describe what you want, get a working draft automation', ()
     assert.equal((await c.post(w(`/assistant/conversations/${id}/messages`), { text: 'x'.repeat(4001) })).status, 400);
   });
 
-  it('reports AI failures plainly instead of hanging', async () => {
+  it('reports AI failures plainly instead of hanging (after a few quick retries, since a busy model often recovers)', async () => {
     h.llm.reset();
     const id = await newConversation();
     const { LlmError } = await import('../../server/services/llm/types.ts');
-    h.llm.failNext = new LlmError('Google says this Gemini key is sending requests too fast. Try again in about 20 seconds.', 'rate_limit', 429);
-    const conv = await ask(id, 'anything');
-    const reply = conv.messages.at(-1);
-    assert.equal(reply.status, 'error');
-    assert.match(reply.text, /too fast|try again/i, 'says what Google said, not a vague "busy"');
-    assert.match(reply.text, /Test all keys/);
+    const was = h.svc.assistant.retryBaseMs;
+    h.svc.assistant.retryBaseMs = 10;
+    try {
+      // The model stays rate-limited for every try, so the person must get the real reason, not silence.
+      h.llm.script(...Array.from({ length: 6 }, () => () => {
+        throw new LlmError('Google says this Gemini key is sending requests too fast. Try again in about 20 seconds.', 'rate_limit', 429);
+      }));
+      const conv = await ask(id, 'anything');
+      const reply = conv.messages.at(-1);
+      assert.equal(reply.status, 'error');
+      assert.match(reply.text, /too fast|try again/i, 'says what Google said, not a vague "busy"');
+      assert.match(reply.text, /Test all keys/);
+      assert.equal(h.llm.calls.length, 3, 'tried three times before giving up');
+    } finally {
+      h.svc.assistant.retryBaseMs = was;
+    }
   });
 
   it('stops when the AI budget is used up or the team is paused', async () => {

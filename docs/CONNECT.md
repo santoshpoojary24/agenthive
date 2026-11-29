@@ -111,8 +111,28 @@ This is a temporary safety flag on the Facebook account, usually triggered by a 
 | "That does not look like an Instagram token" | Use an `IGAA` token from Instagram Login, or an `EAA` Facebook User token with the linked-Page permissions and setup described above. An email or password is never a token. |
 | Test says the account type is wrong | Switch to a Professional account (see above). |
 | Test says permission to read messages is missing | When you generate the token allow *Manage messages*. In Instagram: *Settings → Messages and story replies → Message controls* → allow access to messages for connected tools. |
-| Connected but no replies | Check that the **Instagram auto-reply** automation is on and your AI employee has Instagram under *Apps and freedom*. In development mode only accounts with a role on the app can message you. |
+| Connected but no replies | Open the chat in the **Inbox**: a red note under the conversation now says exactly why nothing answered (no workflow listens for Instagram, the workflow is switched off, the AI is paused because a team member took over, or the keyword filter did not match). Then check that the **Instagram auto-reply** automation is on and your AI employee has Instagram under *Apps and freedom*. In development mode only accounts with a role on the app can message you. |
+| "The AI is paused in this chat" | A team member replied (or typed in the Instagram app), so the AI stepped back. Set **Who answers** (top right of the chat) back to **AI answers**, or let it take the chat back by itself after the quiet period set in **Settings → Features → AI takes a chat back after (hours)** (default 12; 0 turns this off). A chat the AI handed to a person never goes back by itself. |
+| "Not delivered … Instagram could not be reached from this server" | The message was written but this server could not open a connection to Instagram. Press **Resend** under the message once the connection is back (see below). It is not a problem with your account or token. |
 | Replies refused | The customer's last message was more than 24 hours ago. |
+
+### "Not delivered — Network error"
+
+The error used to read only "fetch failed". It now names the real reason, with a code in square brackets:
+
+| Code in the message | Meaning | What to do |
+|---|---|---|
+| `ENOTFOUND`, `EAI_AGAIN` | This server could not look up Instagram's address (DNS). | Usually brief. AgentHive already retries twice by itself. If it persists, restart the service and check your host's status page. |
+| `UND_ERR_CONNECT_TIMEOUT`, `ETIMEDOUT` | It could not connect in time. | Same as above. Free plans can be slow right after waking up. |
+| `ENETUNREACH`, `EHOSTUNREACH` | There is no network route from the server to Instagram. | Restart the service. If it keeps happening, the host's outgoing network is the problem; contact them. |
+| `ECONNRESET`, `UND_ERR_SOCKET` | The connection closed before Instagram answered. | AgentHive does **not** repeat this one by itself, because the message may already have arrived and a repeat could send it twice. Check the chat in the Instagram app, then press **Resend** if it is missing. |
+| `TIMEOUT` | Instagram did not answer within 20 seconds. | Same as the line above. |
+
+How it behaves:
+- If the connection cannot be made at all, AgentHive tries up to three times in a few seconds before giving up. Nothing was sent in that case, so a message is never doubled.
+- A failed message stays in the chat as **Not delivered** with the reason. **Resend** (shown under it) sends the same message again, and turns it into a normal delivered message. Two quick clicks send it once.
+- **Test the connection** on the Instagram app card now has a line **Reaching Instagram from this server**, so a connection problem is no longer reported as a bad token.
+- At start-up the server prefers IPv4 and gives each address 2.5 seconds to answer (Node's default is 0.25), which fixes the most common cause of this error on free hosts. To switch that off, set `AGENTHIVE_IPV6_FIRST=1`.
 
 ---
 

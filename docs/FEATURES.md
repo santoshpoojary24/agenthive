@@ -62,6 +62,15 @@ Everything below works from the website with no code. Each item says where to fi
 
 **Agency mode.** If you run AgentHive for several businesses, **Agency** (in the workspace switcher) shows every client on one page: who is waiting for a reply, what needs approval, what is broken (an app that needs reconnecting, a used-up AI budget) and what each costs this month, with the ones that need you first. **New client** creates a workspace, applies a pack, sets its name and colour, and can reuse the AI key of a workspace you manage. **Settings → Workspace → Name and colour** re-skins the app for a client. This only changes the name and accent colour shown in the app: "AgentHive" is still named in places such as the sign-in page and emails.
 
+## Reliability of the workflow, Assistant and AI Engineer backends
+
+- **Every Instagram message gets an explained outcome.** The Inbox shows a note when a message was not answered and why. Workflows match the connected account even if the connection was re-created, so a replaced Instagram connection does not silence them.
+- **AI steps retry by themselves.** A workflow step that asks an AI employee tries up to three times, with growing pauses, when the model is busy, rate-limited or slow. Wrong keys and other permanent problems are reported at once, not retried.
+- **A model that goes silent is cut off.** Every model call has a 100-second limit; the Assistant, workflows and AI Engineer all retry or report it instead of staying "working" forever. The AI Engineer says "did not answer in time. Trying again shortly" in the chat.
+- **Runs cannot be orphaned.** Every two minutes the server fails any workflow run that lost its background job (for example after a restart on a free host), with a clear reason, and leaves runs that are legitimately waiting alone.
+- **The Assistant retries** a busy or rate-limited model up to three times before telling you, and never retries a rejected key.
+- **Failed Instagram sends can be resent** with one press (see [Connect your apps](CONNECT.md)).
+
 ## Honest limits
 
 - The AI can be wrong. Corrections, practice and the knowledge-gap report make it better; they do not make it infallible. Keep important actions on *ask a person first*.
