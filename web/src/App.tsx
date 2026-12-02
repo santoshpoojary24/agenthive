@@ -4,7 +4,7 @@ import { useSession, WorkspaceProvider } from './lib/session';
 import { store } from './lib/storage';
 import { Loading } from './ui/kit';
 import { Shell } from './shell/Shell';
-import { Login, Signup } from './pages/Auth';
+import { ForgotPassword, Login, Signup } from './pages/Auth';
 import { InvitePage } from './pages/Invite';
 import { Welcome } from './pages/Welcome';
 import { Home } from './pages/Home';
@@ -95,6 +95,7 @@ export function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/verify-phone" element={<RequireAuth><VerifyPhonePage /></RequireAuth>} />
         <Route path="/cookies" element={<CookiesPage />} />
         <Route path="/consent" element={<ConsentPage />} />

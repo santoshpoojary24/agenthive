@@ -55,7 +55,7 @@ export function TeamTab() {
   return (
     <div className="space-y-5">
       {!admin && <ReadOnlyNotice />}
-      <Card title="People" hint="Everyone who can sign in to this workspace. AI employees are managed on the Team page.">
+      <Card id="people" title="People" hint="Everyone who can sign in to this workspace. AI employees are managed on the Team page.">
         <ul className="-mx-4 divide-y divide-line sm:-mx-5">
           {members.map((m) => {
             const me = m.userId === user?.id;

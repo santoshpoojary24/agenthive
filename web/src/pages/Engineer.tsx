@@ -391,7 +391,7 @@ export default function Engineer() {
               provider={activeProvider}
               model={activeModel}
               disabled={Boolean(activeSession && !activeSession.mine && !can('admin'))}
-              autoLabel="Auto (fallback)"
+              label="AI model"
               onChange={(next) => void updateAiChoice(next)}
             />
           </div>
@@ -510,9 +510,9 @@ export default function Engineer() {
           <AiModelPicker
             provider={profAiProvider}
             model={profAiModel}
-            autoLabel="Follow workspace setting"
-            providerLabel="Default AI provider for this Engineer"
-            modelLabel="Default AI model for this Engineer"
+            autoLabel="Follow the workspace choice"
+            autoHint="Uses the model chosen for the whole workspace."
+            label="Default AI model for this Engineer"
             onChange={({ provider, model }) => {
               setProfAiProvider(provider);
               setProfAiModel(model);

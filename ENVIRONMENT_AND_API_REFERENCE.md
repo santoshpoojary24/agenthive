@@ -9,7 +9,7 @@ This document provides a complete, production-ready reference for all environmen
 ### 🔴 Critical & Required (Production)
 | Variable | Example Value | Description |
 |---|---|---|
-| `APP_SECRET` | `<generate-a-new-random-secret>` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
+| `APP_SECRET` | `<redacted: set your own value>` | 32+ character random secret used for AES-256-GCM encryption of stored access tokens and credentials. **Must be backed up.** |
 | `APP_URL` | `https://agenthive-dy89.onrender.com` | Public base URL without trailing slash. Used for OAuth redirects and webhook routing. |
 | `NODE_ENV` | `production` | Enforces production security headers, HTTPS cookie flags, and strict error handling. |
 
@@ -42,9 +42,9 @@ NODE_ENV=production
 TRUST_PROXY=true
 ALLOW_SIGNUP=true
 APP_URL=https://agenthive-dy89.onrender.com
-APP_SECRET=<generate-a-new-random-secret>
+APP_SECRET=<redacted: set your own APP_SECRET>
 GOOGLE_CLIENT_ID=47286146441-ntothomc2euqch6aj313u21k8tdac8vv.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=<your-google-client-secret>
+GOOGLE_CLIENT_SECRET=<redacted: your Google client secret>
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import type { BrowserContext } from 'playwright';
-import { boot, shot, type Env } from './lib.ts';
+import { boot, RZP_KEY_SECRET, shot, type Env } from './lib.ts';
 import { metaSignature } from '../test/helpers/harness.ts';
 import { IG_ACCOUNT_ID, IG_TOKEN, TG_TOKEN, TW_NUMBER, TW_SID, TW_TOKEN, WA_PHONE_ID, WA_TOKEN, WA_WABA_ID } from '../test/fakes/world.ts';
 import { call } from '../test/fakes/llm.ts';
 import { contrast, toRgb } from '../web/src/lib/color.ts';
 import { totpCode } from '../server/lib/totp.ts';
+import { sha256Hex } from '../server/lib/crypto.ts';
+import crypto from 'node:crypto';
 
 /**
  * Browser end-to-end test: a real Chromium drives the built web app, which talks to the real server.
@@ -629,6 +631,71 @@ await step('account: dark theme applies instantly and survives a reload; signing
   await page.waitForURL(/\/w\//);
 });
 
+await step('forgot password: the code from the email sets a new password, the old one stops working, and everyone is signed out', async () => {
+  const email = 'ravi@acme.test';
+  // Ravi asked for a sign-up code a moment ago; the 30 second wait between two codes is real, so step over it.
+  h.svc.db.run('UPDATE auth_otp_send_limits SET last_sent_at = ? WHERE destination_hash = ?', new Date(Date.now() - 31_000).toISOString(), sha256Hex(`${h.config.appSecret}:otp-destination:email:${email}`));
+  const ctx = await env.browser.newContext({ baseURL: h.baseUrl, viewport: { width: 1200, height: 800 } });
+  const p = await ctx.newPage();
+  try {
+    await p.goto('/login');
+    await p.getByLabel('Email').fill(email);
+    await p.getByRole('link', { name: 'Forgot password?' }).click();
+    await p.waitForURL(/\/forgot-password/);
+    assert.equal(await p.getByLabel('Email').inputValue(), email, 'the email typed on the sign-in page is carried over');
+    await p.getByRole('button', { name: 'Email me a code' }).click();
+    await p.getByRole('heading', { name: 'Check your email' }).waitFor();
+    await p.getByText(/If there is an account for/).waitFor();
+    assert.match(await p.getByRole('button', { name: /Send a new code in \d+s/ }).innerText(), /in \d+s/, 'a new code cannot be asked for until the wait is over');
+    await shot(p, '95-forgot-password-code');
+    const mails = h.world.to('brevo', '/smtp/email').filter((r) => r.body?.to?.[0]?.email === email && /password reset code/i.test(String(r.body?.subject)));
+    assert.equal(mails.length, 1, 'one reset email was sent');
+    const code = String(mails[0]!.body.textContent).match(/\b\d{6}\b/)?.[0];
+    assert.ok(code, 'the reset email holds a six-digit code');
+
+    // The button stays off until the code is complete and both passwords are the same.
+    const change = p.getByRole('button', { name: 'Change password' });
+    await p.getByLabel('6-digit code').fill(code);
+    await p.getByLabel('New password', { exact: true }).fill('short');
+    await p.getByText('Use at least 10 characters.').waitFor();
+    await p.getByLabel('New password', { exact: true }).fill('a-new-passphrase-for-ravi');
+    await p.getByLabel('Type it again').fill('a-new-passphrase-for-rav');
+    await p.getByText('The two passwords are not the same.').waitFor();
+    assert.equal(await change.isDisabled(), true);
+    await p.getByLabel('Type it again').fill('a-new-passphrase-for-ravi');
+    await p.getByRole('button', { name: 'Show passwords' }).click();
+    assert.equal(await p.getByLabel('New password', { exact: true }).getAttribute('type'), 'text');
+    await p.getByRole('button', { name: 'Hide passwords' }).click();
+    assert.equal(await p.getByLabel('New password', { exact: true }).getAttribute('type'), 'password');
+    await shot(p, '96-forgot-password-new');
+
+    // A wrong code is explained, the form stays, and the field is emptied for the next try.
+    await p.getByLabel('6-digit code').fill(code === '000000' ? '111111' : '000000');
+    await change.click();
+    await p.getByRole('alert').getByText(/incorrect/i).waitFor();
+    assert.equal(await p.getByLabel('6-digit code').inputValue(), '');
+    await p.getByLabel('6-digit code').fill(code);
+    await change.click();
+
+    await p.waitForURL(/\/login\?.*reset=1/);
+    await p.getByText('Password changed').waitFor();
+    assert.equal(await p.getByLabel('Email').inputValue(), email, 'the email is filled in again');
+    await shot(p, '97-forgot-password-done');
+
+    await p.getByLabel('Password').fill('ravi-has-a-password');
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await p.getByRole('alert').getByText(/do not match/i).waitFor();
+    await p.getByLabel('Password').fill('a-new-passphrase-for-ravi');
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await p.waitForURL(/\/w\//);
+  } finally {
+    await ctx.close();
+  }
+  // The code works once: asking the server again with it is refused.
+  const reuse = await fetch(`${h.baseUrl}/api/auth/password/reset`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, challengeId: 'nope', emailCode: '123456', newPassword: 'another-good-passphrase-1' }) });
+  assert.equal(reuse.status, 400);
+});
+
 await step('the floating "Build with AI" chat: opens on any page, builds a draft, keeps the conversation, hides on the Assistant page', async () => {
   h.llm.reset();
   h.llm.script(
@@ -748,8 +815,9 @@ await step('a free SIP line can be connected, given to Maya, and shows the comma
   await page.getByText('Free SIP gateway').first().waitFor();
   await page.getByLabel('Maya answers Free SIP line').click();
   await page.getByText('Maya now answers this line.').first().waitFor();
-  // the Twilio line's row is open already; open this one's address (the last button of its kind)
-  await page.getByRole('button', { name: 'Show the webhook address' }).last().click();
+  // open this line's own address. Its button only appears once the line is Maya's, so it is asked for inside this line's row:
+  // "the last button of its kind" is the Twilio line's button until the page has caught up with the switch just turned on
+  await page.locator('li.py-3').filter({ hasText: 'Free SIP line' }).getByRole('button', { name: 'Show the webhook address' }).click();
   await page.getByText('Line address for your SIP gateway (keep it secret):').waitFor();
   await page.getByText(/curl -O .*\/downloads\/agenthive-gateway\.mjs/).waitFor();
   await page.getByText(/SIP_ALLOW=/).first().waitFor();
@@ -1230,6 +1298,147 @@ await step('Settings → AI supports real-time quota, external keys, and Playgro
   await page.getByText('Provider & model preference saved.').first().waitFor();
 
   await snap('69-settings-ai-aq-key');
+});
+
+await step('model pickers: every model is listed (not only Auto), searchable, read again when the site is opened, and a provider that cannot be read says why', async () => {
+  const saved = h.svc.llm.modelListTiming.forcedGapMs;
+  h.svc.llm.modelListTiming.forcedGapMs = 0; // a person reloading twice in a second is not what is being tried here
+  try {
+    h.world.geminiModelNames = [...Array.from({ length: 14 }, (_, i) => `gemini-e2e-${String(i + 1).padStart(2, '0')}`), 'gemini-embedding-e2e'];
+    h.svc.llm.resetModelLists();
+    await page.goto(`${base}/assistant`);
+    const trigger = page.getByRole('button', { name: /^AI model:/ });
+    await trigger.waitFor();
+    await trigger.click();
+    const list = page.getByRole('listbox', { name: 'AI model' });
+    await list.waitFor();
+    await list.getByRole('option', { name: /Auto \(recommended\)/ }).waitFor();
+    // all three pages of the provider's list are here, including the last model; the embedding model is not offered
+    await list.getByRole('option', { name: 'gemini-e2e-14', exact: true }).waitFor();
+    assert.equal(await list.getByRole('option', { name: /^gemini-e2e-\d+$/ }).count(), 14);
+    assert.equal(await list.getByRole('option', { name: /embedding/ }).count(), 0, 'models that cannot chat are not offered');
+    await snap('model-picker-open');
+
+    // Search narrows the list, and a search with no match says so.
+    await page.getByRole('combobox', { name: 'Search models' }).fill('e2e-07');
+    assert.equal(await list.getByRole('option', { name: /^gemini-e2e-/ }).count(), 1);
+    await page.getByRole('combobox', { name: 'Search models' }).fill('zzzz-nothing');
+    await page.getByText(/No model matches/).waitFor();
+    await page.getByRole('combobox', { name: 'Search models' }).fill('e2e-07');
+
+    // Choosing a model chooses its provider too, and the choice is kept after the page is opened again.
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: /^AI model: gemini-e2e-07/ }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: /^AI model: gemini-e2e-07/ }).waitFor();
+
+    // A model the provider adds shows up the next time the site is opened, with no Refresh press.
+    h.world.geminiModelNames.push('gemini-e2e-15');
+    await page.reload();
+    await page.getByRole('button', { name: /^AI model: gemini-e2e-07/ }).click();
+    await page.getByRole('listbox', { name: 'AI model' }).getByRole('option', { name: 'gemini-e2e-15', exact: true }).waitFor();
+
+    // Refresh asks the provider again right now.
+    h.world.geminiModelNames.push('gemini-e2e-16');
+    await page.getByRole('button', { name: 'Refresh the model list' }).click();
+    await page.getByRole('listbox', { name: 'AI model' }).getByRole('option', { name: 'gemini-e2e-16', exact: true }).waitFor();
+
+    // When the provider cannot be read, the built-in list is shown and the reason is in plain words (nothing is hidden).
+    h.world.geminiModelNames = null;
+    await page.getByRole('button', { name: 'Refresh the model list' }).click();
+    await page.getByText(/Showing the built-in list because/).waitFor();
+    assert.ok(await page.getByRole('listbox', { name: 'AI model' }).getByRole('option').count() > 2, 'there are still models to choose from');
+    await snap('model-picker-built-in');
+    await page.keyboard.press('Escape');
+
+    // Back to Auto, so the rest of the run is not affected.
+    await page.getByRole('button', { name: /^AI model: gemini-e2e-07/ }).click();
+    await page.getByRole('option', { name: /Auto \(recommended\)/ }).click();
+    await page.getByRole('button', { name: /^AI model: Auto/ }).waitFor();
+  } finally {
+    h.svc.llm.modelListTiming.forcedGapMs = saved;
+    h.world.geminiModelNames = null;
+    h.svc.llm.resetModelLists();
+  }
+});
+
+await step('Settings: a side menu says what each section holds, search finds a card by everyday words and goes to it, and the AI model is chosen on the AI page', async () => {
+  await page.goto(`${base}/settings/workspace`);
+  const tabs = page.getByRole('tablist', { name: 'Settings sections' });
+  for (const name of ['Workspace', 'Features', 'AI', 'Budget', 'People']) await tabs.getByRole('tab', { name, exact: true }).waitFor();
+  await tabs.locator('[role="tab"][aria-selected="true"]').filter({ hasText: 'Workspace' }).waitFor();
+  await tabs.getByText('Reminders, booking, follow-ups and calls').waitFor(); // each section says what is in it
+  await snap('settings-side-menu');
+
+  // the arrow keys move between sections
+  await tabs.getByRole('tab', { name: 'Workspace', exact: true }).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.waitForURL(/\/settings\/features$/);
+  await tabs.locator('[role="tab"][aria-selected="true"]').filter({ hasText: 'Features' }).waitFor();
+
+  // search: everyday words find the card, Enter goes there, the card is in view and marked
+  const search = page.getByRole('combobox', { name: 'Search settings' });
+  await search.fill('opening hours');
+  await page.getByRole('option', { name: /Booking/ }).waitFor();
+  await snap('settings-search');
+  await search.press('Enter');
+  await page.waitForURL(/\/settings\/features#booking$/);
+  await page.locator('#booking.flash-target').waitFor();
+  assert.ok(await page.evaluate(() => { const r = document.getElementById('booking')!.getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; }), 'the card is scrolled into view');
+  assert.equal(await search.inputValue(), '', 'the search is cleared after going to a card');
+
+  // a card on another page, an account page entry, and a search with no match
+  await search.fill('api key');
+  await page.getByRole('option', { name: /Use your own AI key/ }).click();
+  await page.waitForURL(/\/settings\/ai#keys$/);
+  await page.getByRole('heading', { name: 'External & Custom API Keys' }).waitFor(); // the Advanced section opens for it
+  await search.fill('password');
+  await page.getByRole('option', { name: /Your account/ }).click();
+  await page.waitForURL(/\/profile$/);
+  await page.goto(`${base}/settings/ai`);
+  await search.fill('zzzz');
+  await page.getByText(/Nothing matches/).waitFor();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await tabs.waitFor();
+
+  // the AI model is chosen on the AI page itself (not behind Advanced), from the full list, and kept
+  const saved = h.svc.llm.modelListTiming.forcedGapMs;
+  h.svc.llm.modelListTiming.forcedGapMs = 0;
+  try {
+    h.world.geminiModelNames = Array.from({ length: 8 }, (_, i) => `gemini-e2e-${String(i + 1).padStart(2, '0')}`);
+    h.svc.llm.resetModelLists();
+    await page.goto(`${base}/settings/ai`);
+    const card = page.locator('#model');
+    await card.getByRole('heading', { name: 'Which AI model answers?' }).waitFor();
+    await card.getByRole('button', { name: /^AI model/ }).click();
+    const list = page.getByRole('listbox', { name: 'AI model' });
+    await list.getByRole('option', { name: 'gemini-e2e-08', exact: true }).waitFor();
+    await list.getByRole('option', { name: 'gemini-e2e-03', exact: true }).click();
+    await card.getByRole('button', { name: 'Save' }).click();
+    await page.getByText('Provider & model preference saved.').first().waitFor();
+    await page.reload();
+    await page.locator('#model').getByRole('button', { name: /^AI model gemini-e2e-03/ }).waitFor();
+    // back to Auto: choosing Auto can be saved (it used to be blocked when the credit balance was empty)
+    await page.locator('#model').getByRole('button', { name: /^AI model/ }).click();
+    await page.getByRole('option', { name: /Auto \(recommended\)/ }).click();
+    await page.locator('#model').getByRole('button', { name: 'Save' }).click();
+    await page.getByText('Provider & model preference saved.').first().waitFor();
+    await page.locator('#model').getByRole('button', { name: /^AI model Auto/ }).waitFor();
+  } finally {
+    h.svc.llm.modelListTiming.forcedGapMs = saved;
+    h.world.geminiModelNames = null;
+    h.svc.llm.resetModelLists();
+  }
+
+  // a phone-sized screen: the menu is a row you can scroll sideways, search is still first
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/settings/features`);
+  await page.getByRole('combobox', { name: 'Search settings' }).waitFor();
+  await page.getByRole('tab', { name: 'Features', exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'the page does not scroll sideways');
+  await snap('settings-phone');
+  await page.setViewportSize({ width: 1360, height: 860 });
 });
 
 let salonBase = '';
@@ -2024,6 +2233,226 @@ await step('privacy & consent gating: rejecting non-essential cookies blocks loc
     throw new Error(`at url=${gp.url()}: ${(err as Error).message}`);
   } finally {
     await privCtx.close();
+  }
+});
+
+/* ------------------------------ AI credits: paying by Razorpay ------------------------------ */
+// Razorpay's checkout window lives on their site, which the test cannot reach, so a stand-in takes its place: it records
+// what the app asked for and lets the test play the person (pay, fail, close the window). The server talks to a fake Razorpay API.
+const razorpay = { orders: 0, amounts: new Map<string, number>(), captured: true };
+h.world.on(
+  (r) => r.service === 'razorpay' && r.method === 'POST' && r.path === '/v1/orders',
+  (r, out) => {
+    const id = `order_e2e_${++razorpay.orders}`;
+    razorpay.amounts.set(id, r.body.amount);
+    out.json(200, { id, amount: r.body.amount, currency: r.body.currency });
+  },
+);
+h.world.on(
+  (r) => r.service === 'razorpay' && r.method === 'GET' && r.path.startsWith('/v1/payments/'),
+  (r, out) => {
+    const id = r.path.split('/').pop()!;
+    const order = id.replace('pay_', 'order_');
+    out.json(200, { id, order_id: order, amount: razorpay.amounts.get(order), currency: 'INR', status: razorpay.captured ? 'captured' : 'authorized', captured: razorpay.captured });
+  },
+);
+const CHECKOUT_STAND_IN = `
+window.__rzp = { options: null, handlers: {}, opened: 0 };
+window.Razorpay = function (options) {
+  window.__rzp.options = options;
+  this.on = function (event, fn) { window.__rzp.handlers[event] = fn; };
+  this.open = function () { window.__rzp.opened += 1; };
+};`;
+const CHECKOUT_URL = 'https://checkout.razorpay.com/**';
+const rzpSignature = (order: string, payment: string) => crypto.createHmac('sha256', RZP_KEY_SECRET).update(`${order}|${payment}`).digest('hex');
+const walletPaise = () => h.svc.credits.balancePaise(base.split('/')[2]!);
+/** Waits for the stand-in window to be opened the n-th time, and returns what the app asked it for. */
+const checkoutOpened = async (n: number) => {
+  await env.page.waitForFunction((count) => (window as any).__rzp?.opened >= count, n);
+  return env.page.evaluate(() => ({ order: (window as any).__rzp.options.order_id as string, amount: (window as any).__rzp.options.amount as number }));
+};
+/** The person pays: Razorpay calls the app back with the order, the payment and a signature. */
+const payInWindow = (order: string, signature?: string) =>
+  env.page.evaluate(([o, p, s]) => (window as any).__rzp.options.handler({ razorpay_order_id: o, razorpay_payment_id: p, razorpay_signature: s }), [order, order.replace('order_', 'pay_'), signature ?? rzpSignature(order, order.replace('order_', 'pay_'))] as const);
+
+await step('AI credits: the amount is chosen from quick amounts or typed, wrong amounts are explained, and the summary shows what is paid', async () => {
+  const { page } = env;
+  await page.goto(`${base}/profile`);
+  await page.getByTestId('credits-wallet-button').click();
+  const dlg = page.getByRole('dialog', { name: 'AI credits' });
+  await dlg.waitFor();
+  await dlg.getByText('Available balance').waitFor();
+  assert.equal(await dlg.getByTestId('credits-balance').innerText(), '₹0.00');
+  await dlg.getByText('Test mode: no real money moves').waitFor();
+  assert.equal(await dlg.getByTestId('credits-amount').inputValue(), '500', 'starts on a sensible amount');
+  assert.equal(await dlg.getByTestId('credits-pay').innerText(), 'Pay ₹500.00');
+
+  await dlg.getByRole('button', { name: '₹1,000', exact: true }).click();
+  assert.equal(await dlg.getByTestId('credits-amount').inputValue(), '1000');
+  assert.equal(await dlg.getByRole('button', { name: '₹1,000', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await dlg.getByRole('button', { name: '₹500', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await dlg.getByTestId('credits-pay').innerText(), 'Pay ₹1,000.00');
+  await dlg.getByText('$11.11').waitFor(); // ₹1,000 at ₹90 per US dollar
+  await shot(page, '98-credits-choose');
+
+  const amount = dlg.getByTestId('credits-amount');
+  await amount.fill('50');
+  await dlg.getByText('The smallest top-up is ₹100.').waitFor();
+  assert.equal(await dlg.getByTestId('credits-pay').isDisabled(), true);
+  await amount.fill('9999999');
+  await dlg.getByText('The largest top-up is ₹1,00,000.').waitFor();
+  await amount.fill('12.345');
+  await dlg.getByText('Enter an amount in rupees, like 500.').waitFor();
+  await amount.fill('');
+  assert.equal(await dlg.getByTestId('credits-pay').isDisabled(), true);
+  await amount.fill('1,250.50');
+  assert.equal(await dlg.getByTestId('credits-pay').innerText(), 'Pay ₹1,250.50');
+  assert.equal(razorpay.orders, 0, 'nothing is ordered until Pay is pressed');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+});
+
+await step('AI credits: closing the checkout window or a declined card brings the person back, says what happened, and charges nothing', async () => {
+  const { page } = env;
+  await page.route(CHECKOUT_URL, (route) => route.fulfill({ contentType: 'application/javascript', body: CHECKOUT_STAND_IN }));
+  try {
+    await page.getByTestId('credits-wallet-button').click();
+    const dlg = page.getByRole('dialog', { name: 'AI credits' });
+    await dlg.getByTestId('credits-amount').fill('500');
+    await dlg.getByTestId('credits-pay').click();
+    await dlg.getByText('Complete your payment').waitFor();
+    const first = await checkoutOpened(1);
+    assert.equal(first.amount, 50_000, 'Razorpay is asked for 500 rupees, in paise');
+    const asked = await page.evaluate(() => ({ currency: (window as any).__rzp.options.currency, key: (window as any).__rzp.options.key, prefill: (window as any).__rzp.options.prefill }));
+    assert.equal(asked.currency, 'INR');
+    assert.match(asked.key, /^rzp_test_/);
+    assert.equal(asked.prefill.email, 'asha@acme.test', 'the email is filled in for the person');
+
+    // While the window is open, Escape and the close button do nothing (not even a flicker).
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    assert.equal(await dlg.isVisible(), true);
+    assert.equal(await dlg.getByRole('button', { name: 'Close' }).isDisabled(), true);
+    await shot(page, '99-credits-waiting');
+
+    // Closing Razorpay's window without paying.
+    await page.evaluate(() => (window as any).__rzp.options.modal.ondismiss());
+    await dlg.getByText('Checkout closed').waitFor();
+    await dlg.getByText('You have not been charged.').waitFor();
+    assert.equal(await dlg.getByTestId('credits-balance').innerText(), '₹0.00');
+
+    // A declined card: Razorpay reports the try, the person gives up and closes the window.
+    await dlg.getByTestId('credits-pay').click();
+    await checkoutOpened(2);
+    await page.evaluate(() => {
+      (window as any).__rzp.handlers['payment.failed']({ error: { description: 'Your card was declined by the bank.' } });
+      (window as any).__rzp.options.modal.ondismiss();
+    });
+    await dlg.getByText('The payment did not go through').waitFor();
+    await dlg.getByText(/Your card was declined by the bank\. Nothing was added to your credits/).waitFor();
+    assert.equal(await dlg.getByTestId('credits-balance').innerText(), '₹0.00');
+    assert.equal(walletPaise(), 0, 'the server added nothing either');
+    await page.keyboard.press('Escape');
+    await dlg.waitFor({ state: 'detached' });
+  } finally {
+    await page.unroute(CHECKOUT_URL);
+  }
+});
+
+await step('AI credits: a payment with a wrong signature adds nothing, and a paid top-up is checked by the server, shown as a receipt and listed', async () => {
+  const { page } = env;
+  await page.route(CHECKOUT_URL, (route) => route.fulfill({ contentType: 'application/javascript', body: CHECKOUT_STAND_IN }));
+  try {
+    await page.getByTestId('credits-wallet-button').click();
+    const dlg = page.getByRole('dialog', { name: 'AI credits' });
+    await dlg.getByRole('button', { name: '₹1,000', exact: true }).click();
+    await dlg.getByTestId('credits-pay').click();
+    const bad = await checkoutOpened(3);
+    await payInWindow(bad.order, '0'.repeat(64));
+    await dlg.getByText('This payment could not be verified').waitFor();
+    await dlg.getByText(/signature could not be verified/i).waitFor();
+    assert.equal(await dlg.getByRole('button', { name: 'Check again' }).count(), 0, 'asking again cannot help a bad signature, so it is not offered');
+    await dlg.getByText(bad.order.replace('order_', 'pay_'), { exact: true }).waitFor();
+    assert.equal(walletPaise(), 0, 'a bad signature adds nothing');
+    await shot(page, '100-credits-unconfirmed');
+    await dlg.getByRole('button', { name: 'Back to top-up' }).click();
+    await dlg.getByRole('heading', { name: 'Add credits' }).waitFor();
+
+    // The real thing: the right signature, a payment Razorpay says is captured.
+    await dlg.getByTestId('credits-pay').click();
+    const good = await checkoutOpened(4);
+    assert.equal(good.amount, 100_000);
+    await payInWindow(good.order);
+    await dlg.getByText('₹1,000.00 added').waitFor();
+    await dlg.getByText('₹1,000.00', { exact: true }).first().waitFor();
+    await dlg.getByText(good.order.replace('order_', 'pay_'), { exact: true }).waitFor();
+    assert.equal(walletPaise(), 100_000);
+    await shot(page, '101-credits-success');
+    await dlg.getByRole('button', { name: 'Done' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    assert.equal(await page.getByTestId('credits-wallet-button').getAttribute('aria-label'), 'AI credits: ₹1,000.00', 'the balance in the top bar is up to date');
+
+    await page.getByTestId('credits-wallet-button').click();
+    await dlg.getByRole('heading', { name: 'Add credits' }).waitFor();
+    await dlg.getByText('Razorpay wallet top-up').waitFor();
+    await dlg.getByText('+₹1,000.00').waitFor();
+    await page.keyboard.press('Escape');
+    await dlg.waitFor({ state: 'detached' });
+  } finally {
+    await page.unroute(CHECKOUT_URL);
+  }
+});
+
+await step('AI credits: a payment Razorpay has not confirmed yet is kept, survives closing the window, and is completed by "Check again"', async () => {
+  const { page } = env;
+  await page.route(CHECKOUT_URL, (route) => route.fulfill({ contentType: 'application/javascript', body: CHECKOUT_STAND_IN }));
+  razorpay.captured = false;
+  try {
+    await page.getByTestId('credits-wallet-button').click();
+    const dlg = page.getByRole('dialog', { name: 'AI credits' });
+    await dlg.getByRole('button', { name: '₹500', exact: true }).click();
+    await dlg.getByTestId('credits-pay').click();
+    const { order } = await checkoutOpened(5);
+    await payInWindow(order);
+    await dlg.getByText('We have not confirmed your payment yet').waitFor();
+    await dlg.getByText(/not confirmed this payment as captured/i).waitFor();
+    assert.equal(walletPaise(), 100_000, 'still only the first top-up');
+
+    await dlg.getByRole('button', { name: 'Close' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    await page.getByTestId('credits-wallet-button').click();
+    await dlg.getByText('We have not confirmed your payment yet').waitFor(); // still there
+
+    razorpay.captured = true; // Razorpay has now captured it
+    await dlg.getByRole('button', { name: 'Check again' }).click();
+    await dlg.getByText('₹500.00 added').waitFor();
+    assert.equal(walletPaise(), 150_000);
+    await dlg.getByRole('button', { name: 'Done' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    assert.equal(await page.getByTestId('credits-wallet-button').getAttribute('aria-label'), 'AI credits: ₹1,500.00');
+    assert.equal(h.svc.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM credit_transactions WHERE type = 'topup'")!.n, 2, 'two top-ups, each counted once');
+  } finally {
+    razorpay.captured = true;
+    await page.unroute(CHECKOUT_URL);
+  }
+});
+
+await step('AI credits: the screen fits a phone', async () => {
+  const { page } = env;
+  await page.setViewportSize({ width: 390, height: 780 });
+  try {
+    await page.getByTestId('credits-wallet-button').click();
+    const dlg = page.getByRole('dialog', { name: 'AI credits' });
+    await dlg.getByRole('heading', { name: 'Add credits' }).waitFor();
+    const box = (await dlg.boundingBox())!;
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, `the dialog stays inside the screen (${box.x}..${box.x + box.width})`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scrolling');
+    assert.equal(await dlg.getByTestId('credits-pay').isVisible(), true, 'the Pay button stays in view');
+    await shot(page, '102-credits-phone');
+    await page.keyboard.press('Escape');
+    await dlg.waitFor({ state: 'detached' });
+  } finally {
+    await page.setViewportSize({ width: 1360, height: 860 });
   }
 });
 

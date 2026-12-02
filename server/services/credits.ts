@@ -7,6 +7,8 @@ import type { Fetcher } from '../lib/http.ts';
 
 const MIN_TOPUP_PAISE = 10_000;
 const MAX_TOPUP_PAISE = 10_000_000;
+/** Test-mode Razorpay key ids start with this; top-ups are only allowed with them (see requireTestKeys). */
+const TEST_KEY = /^rzp_test_[A-Za-z0-9]+$/;
 const asPaise = (value: number) => Math.ceil(Math.max(0, value) * 100);
 const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`;
 
@@ -23,6 +25,10 @@ export class CreditsService {
       currency: 'INR',
       inrPerUsd: this.config.razorpay.inrPerUsd,
       paymentsEnabled: Boolean(this.config.razorpay.keyId && this.config.razorpay.keySecret),
+      /** True when the keys on this server are Razorpay test keys, so no real money moves. Only then can a top-up start. */
+      testMode: TEST_KEY.test(this.config.razorpay.keyId ?? ''),
+      minTopupInr: MIN_TOPUP_PAISE / 100,
+      maxTopupInr: MAX_TOPUP_PAISE / 100,
       transactions: this.db.all<{ type: string; amount_paise: number; balance_paise: number; description: string; created_at: string }>(
         'SELECT type, amount_paise, balance_paise, description, created_at FROM credit_transactions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 10',
         workspaceId,
@@ -40,7 +46,7 @@ export class CreditsService {
     const { keyId, keySecret } = this.requireTestKeys();
     const amountPaise = Math.round(amountInr * 100);
     if (!Number.isSafeInteger(amountPaise) || Math.abs(amountInr * 100 - amountPaise) > 1e-6 || amountPaise < MIN_TOPUP_PAISE || amountPaise > MAX_TOPUP_PAISE) {
-      throw badRequest('Top-ups must be between ₹100 and ₹100,000.');
+      throw badRequest(`Top-ups must be between ₹${MIN_TOPUP_PAISE / 100} and ₹${(MAX_TOPUP_PAISE / 100).toLocaleString('en-IN')}.`);
     }
     const response = await this.request<{ id?: string; amount?: number; currency?: string }>(
       '/v1/orders',
@@ -174,7 +180,7 @@ export class CreditsService {
   private requireTestKeys() {
     const { keyId, keySecret } = this.config.razorpay;
     if (!keyId || !keySecret) throw new AppError(503, 'payments_not_configured', 'Razorpay test-mode keys are not configured on this server.');
-    if (!/^rzp_test_[A-Za-z0-9]+$/.test(keyId)) throw new AppError(503, 'payments_test_mode_only', 'Wallet top-ups are available only with Razorpay test-mode keys.');
+    if (!TEST_KEY.test(keyId)) throw new AppError(503, 'payments_test_mode_only', 'Wallet top-ups are available only with Razorpay test-mode keys.');
     return { keyId, keySecret };
   }
 

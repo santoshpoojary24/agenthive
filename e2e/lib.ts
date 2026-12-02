@@ -4,6 +4,8 @@ import { createHarness, type Harness } from '../test/helpers/harness.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const SHOTS = path.join(ROOT, 'e2e', 'shots');
+export const RZP_KEY_ID = 'rzp_test_e2efixture1';
+export const RZP_KEY_SECRET = 'e2e-razorpay-test-secret';
 
 export interface Env {
   h: Harness;
@@ -16,7 +18,8 @@ export interface Env {
 
 /** The real server (built web app included) with fake Instagram/Google/Gemini behind it, plus a real Chromium. */
 export async function boot(opts: { viewport?: { width: number; height: number }; colorScheme?: 'light' | 'dark' } = {}): Promise<Env> {
-  const h = await createHarness({ webRoot: path.join(ROOT, 'dist', 'web') });
+  // Razorpay test keys, so the credits screen can start a top-up (the fake world plays Razorpay's API).
+  const h = await createHarness({ webRoot: path.join(ROOT, 'dist', 'web'), overrides: { razorpay: { keyId: RZP_KEY_ID, keySecret: RZP_KEY_SECRET, inrPerUsd: 90 } } });
   // A fake microphone, allowed without a prompt, so the Talk button can be tried for real.
   const launchOpts = { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] };
   let browser: Browser;

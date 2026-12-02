@@ -8,7 +8,7 @@ import { type Fetcher, UpstreamError } from '../lib/http.ts';
 import { badRequest, tooMany, unavailable } from '../lib/errors.ts';
 import type { Logger } from '../lib/logger.ts';
 
-export type AuthOtpPurpose = 'signup' | 'phone_setup' | 'password_change';
+export type AuthOtpPurpose = 'signup' | 'phone_setup' | 'password_change' | 'password_reset';
 
 interface ChallengeRow {
   id: string;
@@ -81,7 +81,11 @@ export class AuthOtpService {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  async issue(input: { purpose: AuthOtpPurpose; email: string; phone?: string; userId?: string }): Promise<AuthOtpReceipt> {
+  /**
+   * Makes a code and emails it. With `deliver: false` everything happens except the email: the forgot-password page uses this
+   * for an address that has no account, so the answer (and the five-tries limit that follows) is the same whether or not one exists.
+   */
+  async issue(input: { purpose: AuthOtpPurpose; email: string; phone?: string; userId?: string; deliver?: boolean }): Promise<AuthOtpReceipt> {
     const email = input.email.trim().toLowerCase();
     const phone = normalizeOptionalPhone(input.phone);
     if (!EMAIL_RE.test(email) || email.length > 200) throw badRequest('Enter a valid email address.');
@@ -166,19 +170,24 @@ export class AuthOtpService {
       );
     });
 
-    const emailText = `Your AgentHive verification code is ${emailCode}. It expires in 10 minutes. If you did not request this, you can ignore this email.`;
+    const reset = input.purpose === 'password_reset';
+    const emailText = reset
+      ? `Your AgentHive password reset code is ${emailCode}. Enter it on the page where you asked to reset your password. It expires in 10 minutes and works once.\n\nIf you did not ask to reset your password, ignore this email: your password has not changed and nobody can use this code without it.`
+      : `Your AgentHive verification code is ${emailCode}. It expires in 10 minutes. If you did not request this, you can ignore this email.`;
     try {
-      await sendBrevoEmail(
-        this.config,
-        this.fetcher,
-        {
-          toEmail: email,
-          subject: 'Your AgentHive verification code',
-          text: emailText,
-          from: sender,
-        },
-        this.log,
-      );
+      if (input.deliver !== false) {
+        await sendBrevoEmail(
+          this.config,
+          this.fetcher,
+          {
+            toEmail: email,
+            subject: reset ? 'Your AgentHive password reset code' : 'Your AgentHive verification code',
+            text: emailText,
+            from: sender,
+          },
+          this.log,
+        );
+      }
     } catch (error) {
       this.db.run('DELETE FROM auth_otp_challenges WHERE id = ?', id);
       this.log.error('auth OTP delivery failed', {

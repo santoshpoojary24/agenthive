@@ -493,9 +493,9 @@ export function WorkflowEditor({
                 <AiModelPicker
                   provider={selected.aiProvider ?? ''}
                   model={selected.aiModel ?? ''}
-                  autoLabel="Follow chat / workspace default"
-                  providerLabel="AI provider for this step"
-                  modelLabel="AI model for this step"
+                  autoLabel="Follow the chat / workspace choice"
+                  autoHint="This step uses whatever model the chat or workspace is using."
+                  label="AI model for this step"
                   onChange={({ provider, model }) =>
                     updateSelected({ aiProvider: provider || null, aiModel: provider ? model || null : null })
                   }

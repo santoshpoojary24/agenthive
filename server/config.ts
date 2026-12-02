@@ -34,6 +34,8 @@ const EnvSchema = z.object({
   LOGIN_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(20),
   TWO_FACTOR_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(15),
   OTP_SEND_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(10),
+  /** Code checks (sign-up, password change, forgot password) allowed per 15 minutes from one IP address. */
+  OTP_VERIFY_RATE_PER_15_MIN: z.coerce.number().int().min(1).max(100000).default(30),
   /** Booking requests allowed per hour from one address on the public booking page (the "Use on your website" feature). */
   PUBLIC_BOOKING_RATE_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(10),
 
@@ -220,6 +222,7 @@ export type Config = {
   loginRatePer15Min: number;
   twoFactorRatePer15Min: number;
   otpSendRatePer15Min: number;
+  otpVerifyRatePer15Min: number;
   publicBookingRatePerHour: number;
   videoMaxPerDay: number;
   gemini: {
@@ -354,6 +357,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     loginRatePer15Min: e.LOGIN_RATE_PER_15_MIN,
     twoFactorRatePer15Min: e.TWO_FACTOR_RATE_PER_15_MIN,
     otpSendRatePer15Min: e.OTP_SEND_RATE_PER_15_MIN,
+    otpVerifyRatePer15Min: e.OTP_VERIFY_RATE_PER_15_MIN,
     publicBookingRatePerHour: e.PUBLIC_BOOKING_RATE_PER_HOUR,
     videoMaxPerDay: e.VIDEO_MAX_PER_DAY,
     gemini: {

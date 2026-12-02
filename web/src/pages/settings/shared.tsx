@@ -2,10 +2,15 @@ import type { ReactNode } from 'react';
 import { Notice } from '../../ui/kit';
 import { useWs } from '../../lib/session';
 
-/** One settings card: a title, a line of explanation, the controls, and a footer for the save button. */
+/**
+ * One settings card: a title, a line of explanation, the controls, and a footer for the save button.
+ * `id` is the address of the card (a link or the Settings search can scroll to it). The card is deliberately not a named
+ * region: ten of those on one page are noise for a screen reader, and a region named after the card would also match
+ * every field label that contains the card's title.
+ */
 export function Card({ title, hint, children, footer, danger, id }: { title: ReactNode; hint?: ReactNode; children: ReactNode; footer?: ReactNode; danger?: boolean; id?: string }) {
   return (
-    <section id={id} className={`rounded-[10px] border bg-panel ${danger ? 'border-danger/40' : 'border-line'}`} aria-labelledby={id ? `${id}-t` : undefined}>
+    <section id={id} className={`scroll-mt-6 rounded-[10px] border bg-panel ${danger ? 'border-danger/40' : 'border-line'}`}>
       <div className="p-4 sm:p-5">
         <h2 id={id ? `${id}-t` : undefined} className={`text-lg font-semibold ${danger ? 'text-danger' : ''}`}>
           {title}

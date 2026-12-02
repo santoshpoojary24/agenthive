@@ -55,6 +55,9 @@ export class FakeWorld {
   geminiKeys = new Set<string>();
   /** Pretend a model has no quota / is used up / is too busy / does not exist for this key. */
   geminiModelLimits = new Map<string, 'zero' | 'day' | 'minute' | 'overloaded' | 'missing' | 'denied'>();
+  /** The models Google lists at GET /v1beta/models, served six to a page. Null: the fake has no such list (the request is not answered). */
+  geminiModelNames: string[] | null = null;
+  geminiModelListRequests = 0;
   /** Gemini Omni video: what was asked for, and how the fake should answer. */
   videoRequests: any[] = [];
   videoMode: 'ok' | 'quota' | 'denied' | 'novideo' | 'uri' = 'ok';
@@ -269,6 +272,14 @@ export class FakeWorld {
           if (this.videoMode === 'novideo') return out.json(200, { steps: [{ type: 'model_output', content: [{ type: 'text', text: 'I cannot do that.' }] }] });
           const content = this.videoMode === 'uri' ? [{ type: 'video', mime_type: 'video/mp4', uri: 'https://generativelanguage.googleapis.com/v1beta/files/abc' }] : [{ type: 'video', mime_type: 'video/mp4', data: Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, ...new Array(3000).fill(9)]).toString('base64') }];
           return out.json(200, { id: 'int_1', steps: [{ type: 'user_input', content: [{ type: 'text', text: String(r.body?.input) }] }, { type: 'model_output', content }] });
+        }
+        if (r.path === '/v1beta/models' && r.method === 'GET' && this.geminiModelNames) {
+          this.geminiModelListRequests++;
+          const size = 6;
+          const from = Number(/^page-(\d+)$/.exec(String(r.query.pageToken ?? ''))?.[1] ?? 0) * size;
+          const names = this.geminiModelNames.slice(from, from + size);
+          const more = from + size < this.geminiModelNames.length;
+          return out.json(200, { models: names.map((n) => ({ name: `models/${n}`, displayName: n, supportedGenerationMethods: n.includes('embedding') ? ['embedContent'] : ['generateContent'] })), ...(more ? { nextPageToken: `page-${from / size + 1}` } : {}) });
         }
         const modelName = /\/models\/([^/:]+):generateContent$/.exec(r.path)?.[1];
         const limit = modelName ? this.geminiModelLimits.get(modelName) : undefined;

@@ -46,7 +46,7 @@ export function BudgetTab() {
           {u.unpricedCalls} AI call{u.unpricedCalls === 1 ? '' : 's'} did not include provider cost data. Those calls are tracked by tokens but are not counted toward this dollar limit; check Settings → AI and the provider dashboards for actual charges.
         </Notice>
       )}
-      <Card title="This month" hint={`AI usage for ${u.month}. Gemini costs use a model-price estimate; other provider charges are included only when the provider reports them.`}>
+      <Card id="month" title="This month" hint={`AI usage for ${u.month}. Gemini costs use a model-price estimate; other provider charges are included only when the provider reports them.`}>
         <div>
           <div className="flex items-baseline justify-between gap-3">
             <span className="num text-3xl font-semibold">{money(u.spentUsd)}</span>
@@ -78,6 +78,7 @@ export function BudgetTab() {
         }}
       >
         <Card
+          id="limit"
           title="Monthly spending limit"
           hint="A hard stop. When the month’s AI spend reaches this amount, employees stop thinking and automations that need AI pause. Leave empty for no limit."
           footer={
@@ -97,7 +98,7 @@ export function BudgetTab() {
         </Card>
       </form>
       <CurrencyCard />
-      <Card title="Who used it" hint="Spend by AI employee this month.">
+      <Card id="who" title="Who used it" hint="Spend by AI employee this month.">
         {u.byAgent.length === 0 ? (
           <p className="text-sm text-muted">Nothing yet. Costs appear as soon as an employee does something.</p>
         ) : (

@@ -49,6 +49,10 @@ describe('prepaid AI credits', () => {
     assert.equal(empty.body.balancePaise, 0);
     assert.equal(empty.body.currency, 'INR');
     assert.equal(empty.body.paymentsEnabled, true);
+    assert.equal(empty.body.testMode, true, 'rzp_test_ keys are test mode');
+    assert.equal(empty.body.minTopupInr, 100);
+    assert.equal(empty.body.maxTopupInr, 100_000);
+    assert.equal(empty.body.inrPerUsd, 90);
 
     assert.equal((await client.post(w('/credits/order'), { amountInr: 99 })).status, 400);
     const created = await client.post(w('/credits/order'), { amountInr: 100 });

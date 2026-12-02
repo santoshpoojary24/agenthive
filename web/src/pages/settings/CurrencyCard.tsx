@@ -13,6 +13,7 @@ export function CurrencyCard() {
   const usd = cur.code === 'USD';
   return (
     <Card
+      id="currency"
       title="Currency"
       hint="AI costs are counted in US dollars, because that is what Google charges. Everything you see is converted to the currency you choose here. This only changes how this browser or app shows amounts."
       footer={

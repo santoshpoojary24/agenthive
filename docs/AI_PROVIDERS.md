@@ -76,12 +76,21 @@ Live account quota is shown only when the provider exposes a usable endpoint:
 * **xKiro**: daily token limit and remaining tokens when the `/v1/usage` response includes those fields.
 * **Google, Agnes, BlazeAPI, Cohere, NVIDIA NIM, and Requesty**: use the linked provider dashboard for account-level quota or billing. AgentHive does not infer a remaining balance from token counts.
 
-Tracked AgentHive usage is workspace-scoped; it does not include activity from other applications or workspaces that use the same provider account. The model catalog is discovered automatically when an admin opens Home or a model selector. Successful paid-provider catalog probes are included in workspace usage.
+Tracked AgentHive usage is workspace-scoped; it does not include activity from other applications or workspaces that use the same provider account. ### The model list
+
+Every model picker (Assistant, AI Engineer, each AI employee, workflow steps and **Settings → AI → Which AI model answers?**) shows **every chat model each configured provider offers right now**, grouped by provider and searchable, with **Auto** at the top. The list is read from the provider itself with one cheap request per provider (`GET /models`; for Google `GET /v1beta/models`, following its pages). **No chat message is sent and nothing is metered or charged for reading the list.**
+
+- **It is read again every time the site is opened** (the first read after opening bypasses the server's short memory), and again each time a picker opens. A model a provider added a minute ago is in the list on the next open. **Refresh** in the picker asks the providers again right now.
+- The server remembers a list for 30 seconds so several pickers on one screen make one request, and ignores more than one forced refresh per workspace every 8 seconds, so reloading the page cannot hammer a provider.
+- Models that cannot chat (embeddings, speech, image, audio-only and similar) are left out. A model that has really answered a request is marked **works** and listed first; one that just failed is named as "not answering right now" and not offered for a while.
+- If a provider's list cannot be read (wrong key, no network, rate limit, no list endpoint) the picker still shows that provider's built-in models and says why in plain words, for example "Showing the built-in list because the provider did not accept the API key". One provider failing never hides the others.
+- Providers that are not set up, or locked because the credit balance is empty (everything except your own Google Gemini key), are listed once at the bottom and are not contacted.
+- **Enter a model ID** in the picker uses a model that a provider accepts but does not list.
 
 ## 5. Understand billing and the budget
 
-Paid models require a positive workspace credit balance. AgentHive deducts provider-reported costs when available and otherwise estimates costs from reported input/output tokens; successful model-discovery probes and Playground runs are also metered. When the balance reaches zero, paid providers are locked and only configured Gemini keys remain available. Check the provider's pricing and dashboard before using paid models; upstream dashboards remain authoritative for actual charges.
+Paid models require a positive workspace credit balance. AgentHive deducts provider-reported costs when available and otherwise estimates costs from reported input/output tokens; Playground runs and **Scan Working Models** are also metered. When the balance reaches zero, paid providers are locked and only configured Gemini keys remain available. Check the provider's pricing and dashboard before using paid models; upstream dashboards remain authoritative for actual charges.
 
-AgentHive records token counts for successful requests. It uses provider-reported USD cost when available and otherwise applies a per-token estimate to the workspace wallet and budget. The usage page identifies calls without a provider-reported charge as estimated. **Test all keys** and model discovery send real small requests; paid-provider responses are metered and may consume workspace credits.
+AgentHive records token counts for successful requests. It uses provider-reported USD cost when available and otherwise applies a per-token estimate to the workspace wallet and budget. The usage page identifies calls without a provider-reported charge as estimated. **Test all keys**, **Scan Working Models** and the Playground send real small requests (reading the model list does not); paid-provider responses are metered and may consume workspace credits.
 
 Voice calls and semantic embeddings still require a Google Gemini key. The other providers are used for text and tool calls.

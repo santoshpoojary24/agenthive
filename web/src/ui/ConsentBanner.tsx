@@ -5,7 +5,7 @@ import { errorText } from '../lib/api';
 import { Button } from './kit';
 import { useToast } from './toast';
 
-const HIDDEN_PATHS = ['/cookies', '/consent', '/privacy', '/terms', '/book/', '/login', '/signup', '/welcome', '/invite', '/connect/'];
+const HIDDEN_PATHS = ['/cookies', '/consent', '/privacy', '/terms', '/book/', '/login', '/signup', '/forgot-password', '/welcome', '/invite', '/connect/'];
 
 export function ConsentBanner() {
   const { pathname } = useLocation();

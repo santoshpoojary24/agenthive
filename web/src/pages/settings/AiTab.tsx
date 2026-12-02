@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { CheckCircle2, ChevronDown, ExternalLink, FlaskConical, Play, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
 import { useWs } from '../../lib/session';
@@ -126,7 +127,12 @@ export function AiTab() {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(ws.aiProvider);
   const [selectedModel, setSelectedModel] = useState<string | null>(ws.aiModel);
   // The developer tools sit behind "Advanced"; nothing for them is fetched until it is opened.
-  const [advanced, setAdvanced] = useState(false);
+  const { hash } = useLocation();
+  const inAdvanced = ['#usage', '#keys', '#playground'].includes(hash);
+  const [advanced, setAdvanced] = useState(inAdvanced);
+  useEffect(() => {
+    if (inAdvanced) setAdvanced(true); // a link to something inside Advanced opens it
+  }, [inAdvanced]);
   const providerStatus = useWQuery<AiProviderStatusResponse>('/ai/providers', { enabled: admin && advanced, poll: 15_000 });
   const credits = useWQuery<{ balancePaise: number }>('/credits', { enabled: admin, poll: 20_000 });
   const externalKeysQuery = useWQuery<{ keys: ExternalAiKeyRow[] }>('/ai/keys', { enabled: admin && advanced });
@@ -263,6 +269,8 @@ export function AiTab() {
   const source = ws.aiKeySource;
   const creditsEmpty = admin && !credits.isLoading && credits.data?.balancePaise === 0;
   const providerLocked = (id?: string) => creditsEmpty && id !== 'google';
+  const modelLocked = Boolean(selectedProvider) && providerLocked(selectedProvider ?? undefined); // Auto is never locked
+  const modelUnchanged = selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null);
   const providerRows = providerStatus.data?.providers ?? [];
   const activeProviderRows = providerRows.filter((p) => p.configured);
   const unconfiguredRows = providerRows.filter((p) => !p.configured);
@@ -292,6 +300,42 @@ export function AiTab() {
         </Notice>
       )}
       <Card
+        id="model"
+        title="Which AI model answers?"
+        hint="Leave it on Auto and AgentHive picks a good model, and switches to another by itself when one is busy or over its limit. Or choose one model: the list shows every model your providers offer right now."
+        footer={
+          admin && (
+            <Button variant="primary" loading={saveProvider.isPending} disabled={modelLocked || modelUnchanged} onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}>
+              Save
+            </Button>
+          )
+        }
+      >
+        {admin ? (
+          <>
+            <AiModelPicker
+              provider={selectedProvider ?? ''}
+              model={selectedModel ?? ''}
+              label="AI model"
+              autoLabel="Auto (recommended)"
+              autoHint="AgentHive chooses a good model for each reply and switches to another when one is busy or over its limit."
+              onChange={({ provider, model }) => {
+                setSelectedProvider(provider || null);
+                setSelectedModel(provider ? model || null : null);
+              }}
+            />
+            {modelLocked && (
+              <Notice tone="signal" title="That provider is locked">
+                Top up your credits to use it, or choose a Google Gemini model, which works with your own key.
+              </Notice>
+            )}
+          </>
+        ) : (
+          <p className="text-sm">{ws.aiProvider ? `${ws.aiModel || 'Best available'} (${ws.aiProvider})` : 'Auto: AgentHive chooses.'}</p>
+        )}
+      </Card>
+      <Card
+        id="thinking"
         title="How much should your AI think?"
         hint="Your default. You can change it for any one employee on their page."
         footer={
@@ -322,6 +366,7 @@ export function AiTab() {
       {admin && advanced && (
         <>
           <Card
+            id="usage"
             title="AI providers, quota and usage"
             hint="Real-time used and remaining quota per active provider (refreshes every 15s)."
           >
@@ -346,32 +391,6 @@ export function AiTab() {
                   </div>
                   <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} loading={providerStatus.isFetching} onClick={() => void providerStatus.refetch()}>
                     Refresh
-                  </Button>
-                </div>
-
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[16rem] flex-1">
-                    <AiModelPicker
-                      compact
-                      provider={selectedProvider ?? ''}
-                      model={selectedModel ?? ''}
-                      autoLabel="Automatic (fallback order)"
-                      providerLabel="Preferred provider"
-                      modelLabel="Preferred model"
-                      onChange={({ provider, model }) => {
-                        setSelectedProvider(provider || null);
-                        setSelectedModel(provider ? model || null : null);
-                      }}
-                    />
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    loading={saveProvider.isPending}
-                    disabled={providerLocked(selectedProvider ?? undefined) || (selectedProvider === ws.aiProvider && (selectedModel ?? null) === (ws.aiModel ?? null))}
-                    onClick={() => saveProvider.mutate({ provider: selectedProvider, model: selectedModel })}
-                  >
-                    Save preference
                   </Button>
                 </div>
 
@@ -455,6 +474,7 @@ export function AiTab() {
           </Card>
           {admin && (
             <Card
+              id="keys"
               title="External & Custom API Keys"
               hint="Add any OpenAI-compatible API key or override a built-in provider key for this workspace (NVIDIA NIM, OpenAI, Groq, Together, Mistral, DeepSeek, OpenRouter, or custom HTTPS endpoint). Stored encrypted with AES-256-GCM."
             >
@@ -587,6 +607,7 @@ export function AiTab() {
 
           {admin && (
             <Card
+              id="playground"
               title="API Key & Model Playground"
               hint="Test any saved provider OR paste an external API key to scan which models actually work, inspect latency and errors, and run a live prompt (including JSON mode and tool calling) before saving."
             >

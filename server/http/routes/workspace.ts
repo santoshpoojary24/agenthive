@@ -102,7 +102,8 @@ export function workspaceRoutes(svc: Services, mw: ReturnType<typeof createAuthM
     '/ai/models',
     viewer,
     h(async (req, res) => {
-      res.json(await svc.llm.modelCatalog(req.ws!.id));
+      res.set('Cache-Control', 'no-store'); // the list changes when providers add models: never reuse an old copy
+      res.json(await svc.llm.modelCatalog(req.ws!.id, { refresh: req.query.refresh === '1' }));
     }),
   );
 

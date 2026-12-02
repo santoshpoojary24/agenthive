@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -102,7 +103,9 @@ export function Login() {
   const cfg = useAuthConfig();
   const [sp] = useSearchParams();
   const after = useAfterAuth();
-  const [email, setEmail] = useState('');
+  // Coming back from "forgot password" (or from the link on this page), the email is already filled in.
+  const carried = (useLocation().state as { email?: string } | null)?.email ?? '';
+  const [email, setEmail] = useState(carried);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(sp.get('error'));
@@ -210,6 +213,11 @@ export function Login() {
           Your account and personal data have been permanently deleted.
         </Notice>
       )}
+      {sp.get('reset') === '1' && !error && (
+        <Notice tone="ok" className="mb-5" title="Password changed">
+          You have been signed out on every device. Sign in with your new password.
+        </Notice>
+      )}
       {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
       {cfg.data?.googleLogin && (
         <>
@@ -219,15 +227,191 @@ export function Login() {
       )}
       <form onSubmit={submit} className="space-y-4">
         <Field label="Email">
-          <Input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@business.com" />
+          <Input type="email" autoComplete="email" required autoFocus={!carried} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@business.com" />
         </Field>
-        <Field label="Password">
-          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        <div>
+          <div className="mb-1 flex items-baseline justify-between gap-2 text-[13px] font-medium">
+            <label htmlFor="login-password">Password</label>
+            <Link to={{ pathname: '/forgot-password', search: sp.get('next') ? `?next=${encodeURIComponent(sp.get('next')!)}` : '' }} state={{ email: email.trim() }} className="font-normal text-brand hover:underline">
+              Forgot password?
+            </Link>
+          </div>
+          <Input id="login-password" type="password" autoComplete="current-password" required autoFocus={Boolean(carried)} value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
         <Button type="submit" variant="primary" className="w-full" loading={busy}>
           Sign in
         </Button>
       </form>
+    </AuthFrame>
+  );
+}
+
+/** A password box with an optional show/hide button. Built by hand (not Field) so the button is not part of the label's name. */
+function PasswordField({ label, hint, error, value, onChange, autoComplete, show, onToggle }: { label: string; hint?: string; error?: string | null; value: string; onChange: (v: string) => void; autoComplete: string; show: boolean; onToggle?: () => void }) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-[13px] font-medium">{label}</label>
+      <div className="relative">
+        <Input id={id} type={show ? 'text' : 'password'} autoComplete={autoComplete} required value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error || hint ? `${id}-note` : undefined} className={onToggle ? '!pr-11' : undefined} />
+        {onToggle && (
+          <button type="button" onClick={onToggle} aria-pressed={show} aria-label={show ? 'Hide passwords' : 'Show passwords'} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-faint hover:bg-panel2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+            {show ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+          </button>
+        )}
+      </div>
+      {error ? <p id={`${id}-note`} className="mt-1 text-[13px] text-danger">{error}</p> : hint ? <p id={`${id}-note`} className="mt-1 text-[13px] text-muted">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** Whole seconds left until `until` (a Date.now() value), counting down once a second; 0 when there is nothing to wait for. */
+function useSecondsLeft(until: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (n >= until) window.clearInterval(t);
+    }, 500);
+    return () => window.clearInterval(t);
+  }, [until]);
+  return Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+/** The server allows a new code every 30 seconds; the page counts that down so nobody taps a button that will be refused. */
+const RESEND_AFTER_MS = 30_000;
+const MIN_PASSWORD = 10;
+
+/**
+ * Forgot password. Step one asks for the email and sends a six-digit code; step two takes the code and the new password.
+ * The words never say whether an account exists for the address (the server does not either).
+ */
+export function ForgotPassword() {
+  const { user, loading } = useSession();
+  const cfg = useAuthConfig();
+  const nav = useNavigate();
+  const [sp] = useSearchParams();
+  const carried = (useLocation().state as { email?: string } | null)?.email ?? '';
+  const [email, setEmail] = useState(carried);
+  const [receipt, setReceipt] = useState<{ challengeId: string; maskedEmail: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [resent, setResent] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
+  const wait = useSecondsLeft(resendAt);
+  const next = sp.get('next');
+  const back = <Link className="font-medium text-brand hover:underline" to={{ pathname: '/login', search: next ? `?next=${encodeURIComponent(next)}` : '' }} state={{ email: email.trim() }}>Back to sign in</Link>;
+
+  if (loading || cfg.isLoading) return <Loading />;
+  if (user) return <Navigate to="/" replace />;
+  if (cfg.data?.firstRun) return <Navigate to="/signup" replace />;
+
+  const send = async (isResend: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ challengeId: string; maskedEmail: string }>('/auth/password/forgot', { email: email.trim() });
+      setReceipt(r);
+      setCode('');
+      setResent(isResend);
+      setResendAt(Date.now() + RESEND_AFTER_MS);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mismatch = again.length > 0 && again !== password;
+  const tooShort = password.length > 0 && password.length < MIN_PASSWORD;
+  const ready = code.length === 6 && password.length >= MIN_PASSWORD && password === again;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!receipt) return send(false);
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post('/auth/password/reset', { email: email.trim(), challengeId: receipt.challengeId, emailCode: code, newPassword: password });
+      const q = new URLSearchParams();
+      if (next) q.set('next', next);
+      q.set('reset', '1');
+      nav(`/login?${q}`, { replace: true, state: { email: email.trim() } });
+    } catch (err) {
+      const message = errorText(err);
+      setError(message);
+      if (/code|verification/i.test(message)) setCode('');
+      setBusy(false);
+    }
+  };
+
+  const startOver = () => {
+    setReceipt(null);
+    setCode('');
+    setPassword('');
+    setAgain('');
+    setError(null);
+    setResent(false);
+  };
+
+  if (!receipt)
+    return (
+      <AuthFrame title="Reset your password" subtitle="Enter the email you signed up with. We will email you a 6-digit code." footer={back}>
+        {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="Email">
+            <Input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@business.com" />
+          </Field>
+          <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!email.trim()}>
+            Email me a code
+          </Button>
+        </form>
+      </AuthFrame>
+    );
+
+  return (
+    <AuthFrame title="Check your email" subtitle={<>If there is an account for <strong className="font-medium text-ink">{receipt.maskedEmail}</strong>, a 6-digit code is on its way. It works for 10 minutes.</>} footer={back}>
+      {resent && !error && <Notice tone="ok" className="mb-5">We sent a new code. Earlier codes no longer work.</Notice>}
+      {error && <Notice tone="danger" className="mb-5">{error}</Notice>}
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="6-digit code" hint="Nothing yet? Look in spam, or ask for a new code below.">
+          <Input
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            autoFocus
+            maxLength={6}
+            pattern="[0-9]{6}"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="123456"
+            className="font-mono text-lg tracking-[0.4em]"
+            data-testid="reset-code"
+          />
+        </Field>
+        <PasswordField label="New password" hint={`At least ${MIN_PASSWORD} characters. A few random words work well.`} error={tooShort ? `Use at least ${MIN_PASSWORD} characters.` : null} value={password} onChange={setPassword} autoComplete="new-password" show={show} onToggle={() => setShow((v) => !v)} />
+        <PasswordField label="Type it again" error={mismatch ? 'The two passwords are not the same.' : null} value={again} onChange={setAgain} autoComplete="new-password" show={show} />
+        <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!ready}>
+          Change password
+        </Button>
+        <p className="text-xs leading-relaxed text-muted">You will be signed out on every device. If you use an authenticator app, you will still need it to sign in.</p>
+      </form>
+      <div className="mt-4 flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm">
+        <button type="button" className="font-medium text-brand hover:underline" onClick={startOver}>
+          Use a different email
+        </button>
+        <button type="button" className="font-medium text-brand hover:underline disabled:cursor-not-allowed disabled:text-faint disabled:no-underline" disabled={busy || wait > 0} onClick={() => void send(true)}>
+          {wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
+        </button>
+      </div>
     </AuthFrame>
   );
 }

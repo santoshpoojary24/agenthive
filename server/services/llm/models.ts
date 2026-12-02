@@ -1,5 +1,5 @@
 import type { AiProviderConfig, AiProviderId, Config } from '../../config.ts';
-import type { Fetcher } from '../../lib/http.ts';
+import { describeNetworkError, type Fetcher } from '../../lib/http.ts';
 
 const CURATED_MODELS: Record<AiProviderId, string[]> = {
   nvidia: [
@@ -55,14 +55,22 @@ const CURATED_MODELS: Record<AiProviderId, string[]> = {
   xkiro: ['mistralai/mistral-medium-3.5'],
 };
 
-const MAX_DISCOVERED_MODELS = 200;
+/** Enough for the largest hosted catalogues (OpenRouter lists a few hundred). */
+const MAX_DISCOVERED_MODELS = 1000;
+const LISTING_TIMEOUT_MS = 6_000;
 
-export function staticModelsFor(provider: Omit<AiProviderConfig, 'id'> & { id: string }, gemini?: Config['gemini']): string[] {
+/** The models this app itself is set up to use on a provider (its defaults per tier). */
+export function configuredModelsFor(provider: Omit<AiProviderConfig, 'id'> & { id: string }, gemini?: Config['gemini']): string[] {
   const configured = provider.id === 'google' && gemini
     ? [gemini.models.smart, gemini.models.balanced, gemini.models.economy, ...gemini.fallbackModels]
     : [provider.model, provider.models.smart, provider.models.balanced, provider.models.economy];
-  const curated = (CURATED_MODELS as Record<string, string[]>)[provider.id] ?? [];
-  return [...new Set([...configured, ...curated].map((m) => m.trim()).filter((m) => Boolean(m) && isUsefulChatModel(m)))];
+  return [...new Set(configured.map((m) => m.trim()).filter((m) => Boolean(m) && isUsefulChatModel(m)))];
+}
+
+/** Built-in list: what the app is set up to use plus a curated list. Used when a provider's own list cannot be read. */
+export function staticModelsFor(provider: Omit<AiProviderConfig, 'id'> & { id: string }, gemini?: Config['gemini']): string[] {
+  const curated = ((CURATED_MODELS as Record<string, string[]>)[provider.id] ?? []).map((m) => m.trim()).filter((m) => Boolean(m) && isUsefulChatModel(m));
+  return [...new Set([...configuredModelsFor(provider, gemini), ...curated])];
 }
 
 function isUsefulChatModel(id: string): boolean {
@@ -74,70 +82,103 @@ function isUsefulChatModel(id: string): boolean {
   return true;
 }
 
+export interface ModelListing {
+  /** Chat models, the app's own defaults first, then the rest A to Z. */
+  models: string[];
+  /** True when this is the provider's own current list; false when the built-in list is shown instead. */
+  live: boolean;
+  /** Plain-words reason the provider's own list could not be read (only when live is false). */
+  error?: string;
+}
+
+/** Google says a wrong key with HTTP 400 (API key not valid); the others say 401 or 403. */
+function whyNotListed(status: number, opts: { google?: boolean } = {}): string {
+  if (status === 401 || status === 403 || (opts.google && status === 400)) return 'the provider did not accept the API key';
+  if (status === 404 || status === 405 || status === 501) return 'this provider does not publish a model list';
+  if (status === 429) return 'the provider is rate-limiting requests right now';
+  return `the provider answered with HTTP ${status}`;
+}
+
+/**
+ * The models a provider offers right now, read from the provider itself (one cheap request, no chat messages sent).
+ * When that cannot be done the built-in list is returned and says why, so a person still has something to pick from.
+ */
+export async function listProviderModels(
+  provider: Omit<AiProviderConfig, 'id'> & { id: string },
+  fetcher: Fetcher = fetch,
+  gemini?: Config['gemini'],
+  opts: { googleKey?: string; geminiBaseUrl?: string } = {},
+): Promise<ModelListing> {
+  const builtin = staticModelsFor(provider, gemini);
+  const configured = configuredModelsFor(provider, gemini);
+  const fallback = (error: string): ModelListing => ({ models: builtin, live: false, error });
+  // The provider's own list, plus the curated models this app knows a provider accepts even when its list leaves them out
+  // (NVIDIA's /models does); the configured defaults come first.
+  const combine = (remote: string[]): ModelListing => {
+    const first = new Set(configured);
+    const rest = [...new Set([...remote, ...builtin])].filter((id) => !first.has(id)).sort((a, b) => a.localeCompare(b));
+    return { models: [...configured, ...rest].slice(0, MAX_DISCOVERED_MODELS), live: true };
+  };
+  const key = provider.id === 'google' ? opts.googleKey || provider.apiKey || gemini?.apiKey : provider.apiKey;
+  if (!key) return fallback('no API key is set');
+  const host = (() => {
+    try {
+      return new URL(provider.baseUrl).host;
+    } catch {
+      return provider.id;
+    }
+  })();
+
+  try {
+    if (provider.id === 'google') {
+      const root = (opts.geminiBaseUrl || provider.baseUrl).replace(/\/+$/, '');
+      const remote: string[] = [];
+      let pageToken = '';
+      // Gemini lists its models a page at a time; the first page alone holds only part of them.
+      for (let page = 0; page < 4; page++) {
+        const url = `${root}/v1beta/models?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const res = await fetcher(url, { method: 'GET', headers: { 'x-goog-api-key': key, accept: 'application/json' }, signal: AbortSignal.timeout(LISTING_TIMEOUT_MS) });
+        if (!res.ok) return fallback(whyNotListed(res.status, { google: true }));
+        const json = (await res.json()) as Record<string, unknown>;
+        for (const item of Array.isArray(json?.models) ? json.models : []) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          const methods = Array.isArray(rec.supportedGenerationMethods) ? rec.supportedGenerationMethods : [];
+          if (methods.length && !methods.includes('generateContent')) continue;
+          const id = (typeof rec.name === 'string' ? rec.name : '').replace(/^models\//, '').trim();
+          if (id && isUsefulChatModel(id)) remote.push(id);
+        }
+        pageToken = typeof json?.nextPageToken === 'string' ? json.nextPageToken : '';
+        if (!pageToken) break;
+      }
+      return remote.length ? combine(remote) : fallback('the provider returned an empty model list');
+    }
+
+    const res = await fetcher(`${provider.baseUrl.replace(/\/+$/, '')}/models`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
+    });
+    if (!res.ok) return fallback(whyNotListed(res.status));
+    const json = (await res.json()) as Record<string, unknown>;
+    const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
+    const remote: string[] = [];
+    for (const item of list) {
+      const id = typeof item === 'string' ? item : item && typeof item === 'object' ? (item as Record<string, unknown>).id : undefined;
+      if (typeof id === 'string' && isUsefulChatModel(id)) remote.push(id.trim());
+    }
+    return remote.length ? combine(remote) : fallback('the provider returned an empty model list');
+  } catch (e) {
+    return fallback(describeNetworkError(e, host, LISTING_TIMEOUT_MS).reason);
+  }
+}
+
+/** Models to try when testing a provider: the live list when it can be read, otherwise the built-in one. */
 export async function discoverRemoteModels(
   provider: Omit<AiProviderConfig, 'id'> & { id: string },
   fetcher: Fetcher = fetch,
   gemini?: Config['gemini'],
   opts: { googleKey?: string; geminiBaseUrl?: string } = {},
 ): Promise<string[]> {
-  const base = staticModelsFor(provider, gemini);
-  if (provider.id === 'google') {
-    const key = opts.googleKey || provider.apiKey || gemini?.apiKey;
-    if (!key) return base;
-    try {
-      const root = (opts.geminiBaseUrl || provider.baseUrl).replace(/\/+$/, '');
-      const res = await fetcher(`${root}/v1beta/models`, {
-        method: 'GET',
-        headers: { 'x-goog-api-key': key, accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!res.ok) return base;
-      const json = (await res.json()) as Record<string, unknown>;
-      const models = Array.isArray(json?.models) ? json.models : [];
-      const remoteIds: string[] = [];
-      for (const item of models) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as Record<string, unknown>;
-        const methods = Array.isArray(rec.supportedGenerationMethods) ? rec.supportedGenerationMethods : [];
-        if (methods.length && !methods.includes('generateContent')) continue;
-        const rawName = typeof rec.name === 'string' ? rec.name : '';
-        const id = rawName.replace(/^models\//, '').trim();
-        if (id && isUsefulChatModel(id)) remoteIds.push(id);
-      }
-      if (!remoteIds.length) return base;
-      const baseSet = new Set(base);
-      const extra = [...new Set(remoteIds)].filter((id) => !baseSet.has(id)).sort((a, b) => a.localeCompare(b));
-      return [...base, ...extra].slice(0, MAX_DISCOVERED_MODELS);
-    } catch {
-      return base;
-    }
-  }
-
-  if (!provider.apiKey) return base;
-  try {
-    const res = await fetcher(`${provider.baseUrl}/models`, {
-      method: 'GET',
-      headers: {
-        authorization: `Bearer ${provider.apiKey}`,
-        accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) return base;
-    const json = (await res.json()) as Record<string, unknown>;
-    const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
-    const remoteIds: string[] = [];
-    for (const item of list) {
-      const id = typeof item === 'string' ? item : item && typeof item === 'object' ? (item as Record<string, unknown>).id : undefined;
-      if (typeof id === 'string' && isUsefulChatModel(id)) {
-        remoteIds.push(id.trim());
-      }
-    }
-    if (!remoteIds.length) return base;
-    const baseSet = new Set(base);
-    const extra = [...new Set(remoteIds)].filter((id) => !baseSet.has(id)).sort((a, b) => a.localeCompare(b));
-    return [...base, ...extra].slice(0, MAX_DISCOVERED_MODELS);
-  } catch {
-    return base;
-  }
+  return (await listProviderModels(provider, fetcher, gemini, opts)).models;
 }

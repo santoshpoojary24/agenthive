@@ -9,7 +9,7 @@ import { validateUrlShape } from '../../lib/ssrf.ts';
 import type { AuditService } from '../audit.ts';
 import type { UsageService } from '../usage.ts';
 import { GeminiProvider } from './gemini.ts';
-import { discoverRemoteModels, staticModelsFor } from './models.ts';
+import { discoverRemoteModels, listProviderModels, staticModelsFor, type ModelListing } from './models.ts';
 import { OpenAiCompatibleProvider } from './openai-compatible.ts';
 import { LlmError, type KeyDiagnosis, type LlmProvider, type LlmProviderFactory, type LlmRequest, type LlmResponse, type ProviderKeyDiagnosis, type RateLimitSnapshot, type Tier } from './types.ts';
 
@@ -68,7 +68,6 @@ interface RoutedProvider {
 }
 
 const MODELS_CACHE_TTL_MS = 5 * 60_000;
-const VERIFIED_CATALOG_TTL_MS = 10 * 60_000;
 const MODEL_COOLDOWN_MS = 15 * 60_000;
 const BUILTIN_IDS = new Set<AiProviderId>(['google', 'agnes', 'blaze', 'cohere', 'nvidia', 'openrouter', 'requesty', 'xkiro']);
 
@@ -78,6 +77,11 @@ export class LlmGateway {
   private providers = new Map<string, LlmProvider>();
   private modelCache = new Map<string, { at: number; models: string[] }>();
   private verifiedCatalog = new Map<string, { at: number; models: string[]; failedCount: number }>();
+  private listings = new Map<string, { at: number; listing: ModelListing }>();
+  private listingsInFlight = new Map<string, Promise<ModelListing>>();
+  private lastForcedListing = new Map<string, number>();
+  /** How long a provider's model list is remembered, and how soon a forced refresh may repeat. Public so tests can shorten them. */
+  readonly modelListTiming = { ttlMs: 30_000, failedTtlMs: 10_000, forcedGapMs: 8_000 };
   private verifiedModels = new Map<string, string[]>();
   private coolingModels = new Map<string, number>();
   private liveRateLimits = new Map<string, RateLimitSnapshot>();
@@ -201,10 +205,14 @@ export class LlmGateway {
     if (!workspaceId) {
       this.verifiedCatalog.clear();
       this.modelCache.clear();
+      this.listings.clear();
       return;
     }
     for (const k of [...this.verifiedCatalog.keys()]) {
       if (k.startsWith(`${workspaceId}:`)) this.verifiedCatalog.delete(k);
+    }
+    for (const k of [...this.listings.keys()]) {
+      if (k.startsWith(`${workspaceId}:`)) this.listings.delete(k);
     }
     for (const k of [...this.modelCache.keys()]) {
       if (k.startsWith(`${workspaceId}:`)) this.modelCache.delete(k);
@@ -566,8 +574,14 @@ export class LlmGateway {
     return { working, failed, allDiscoveredCount: discovered.length };
   }
 
-  /** Lists providers with ONLY verified working models so unavailable/broken models never appear in selectors. */
-  async modelCatalog(workspaceId: string) {
+  /**
+   * Every model each provider offers right now, for the model pickers. The list comes from the provider itself (one cheap
+   * request per provider, no chat messages are sent, nothing is spent) so a new model appears as soon as the provider
+   * lists it. Models known to answer are marked and put first; models that just failed are named in `unavailable`.
+   * One provider that cannot be reached never hides the others: it shows the built-in list and says why in `listError`.
+   * `refresh` skips the short-lived cache (at most once every few seconds per workspace).
+   */
+  async modelCatalog(workspaceId: string, opts: { refresh?: boolean } = {}) {
     const row = this.db.get<{ settings_json: string }>('SELECT settings_json FROM workspaces WHERE id = ?', workspaceId);
     const parsed = row ? parseJson<{ aiProvider?: string | null; aiModel?: string | null }>(row.settings_json, {}) : {};
     const preferredProvider = parsed.aiProvider ?? null;
@@ -577,69 +591,70 @@ export class LlmGateway {
     const ids = [...new Set([...this.config.aiProviders.order, ...resolved.map((p) => p.id)])];
     const now = Date.now();
 
+    let force = Boolean(opts.refresh);
+    if (force) {
+      if (now - (this.lastForcedListing.get(workspaceId) ?? 0) < this.modelListTiming.forcedGapMs) force = false;
+      else this.lastForcedListing.set(workspaceId, now);
+    }
+
     const providers = await Promise.all(
       ids.map(async (id) => {
         const provider = byId.get(id)!;
-        const configured = Boolean(provider.apiKey);
-        const locked = id !== 'google' && !this.usage.hasCredits(workspaceId);
-        if (!configured) {
-          return {
-            id,
-            name: provider.name,
-            configured: false,
-            locked: false,
-            isExternal: provider.isExternal,
-            defaultModel: '',
-            workingModels: [] as string[],
-            models: [] as string[],
-            unavailableCount: 0,
-          };
-        }
+        const base = { id, name: provider.name, isExternal: provider.isExternal, defaultModel: '', workingModels: [] as string[], models: [] as string[], unavailable: [] as string[], unavailableCount: 0, source: 'none' as 'live' | 'builtin' | 'none' };
+        if (!provider.apiKey) return { ...base, configured: false, locked: false };
+        if (id !== 'google' && !this.usage.hasCredits(workspaceId)) return { ...base, configured: true, locked: true };
 
-        if (locked) {
-          return {
-            id,
-            name: provider.name,
-            configured: true,
-            locked: true,
-            isExternal: provider.isExternal,
-            defaultModel: '',
-            workingModels: [] as string[],
-            models: [] as string[],
-            unavailableCount: 0,
-          };
-        }
-
-        const cacheKey = `${workspaceId}:${id}:${provider.apiKey!.slice(-6)}`;
-        let cached = this.verifiedCatalog.get(cacheKey);
-        if (!cached || now - cached.at >= VERIFIED_CATALOG_TTL_MS) {
-          const result = await this.verifyProviderModels(workspaceId, provider, { maxCandidates: 10 });
-          const workingIds = result.working.map((w) => w.model);
-          if (workingIds.length) {
-            this.verifiedModels.set(`${workspaceId}:${id}`, workingIds);
-          }
-          cached = { at: now, models: workingIds, failedCount: result.failed.length };
-          this.verifiedCatalog.set(cacheKey, cached);
-        }
-        cached ??= { at: now, models: [], failedCount: 0 };
-
-        const runtimeVerified = (this.verifiedModels.get(`${workspaceId}:${id}`) ?? []).filter((m) => !this.isModelCooling(workspaceId, id, m));
-        const workingModels = [...new Set([...cached.models, ...runtimeVerified])].filter((m) => !this.isModelCooling(workspaceId, id, m));
-
+        const listing = await this.providerListing(workspaceId, provider, force);
+        const cooling = new Set(listing.models.filter((m) => this.isModelCooling(workspaceId, id, m)));
+        const known = [...(this.verifiedCatalog.get(`${workspaceId}:${id}:${provider.apiKey.slice(-6)}`)?.models ?? []), ...(this.verifiedModels.get(`${workspaceId}:${id}`) ?? [])];
+        const working = [...new Set(known)].filter((m) => !this.isModelCooling(workspaceId, id, m));
+        const workingSet = new Set(working);
+        const models = [...working, ...listing.models.filter((m) => !cooling.has(m) && !workingSet.has(m))];
         return {
-          id,
-          name: provider.name,
+          ...base,
           configured: true,
           locked: false,
-          isExternal: provider.isExternal,
-          defaultModel: workingModels[0] ?? '',
-          workingModels,
-          models: workingModels,
-          unavailableCount: cached.failedCount,
+          defaultModel: models[0] ?? '',
+          workingModels: working,
+          models,
+          unavailable: [...cooling],
+          unavailableCount: cooling.size,
+          source: listing.live ? ('live' as const) : ('builtin' as const),
+          ...(listing.error ? { listError: listing.error } : {}),
         };
       }),
     );
-    return { preferredProvider, preferredModel, providers };
+    return { preferredProvider, preferredModel, fetchedAt: now, providers };
+  }
+
+  /** Forget the remembered provider lists (all workspaces, or one) so the next ask reads them again. */
+  resetModelLists(workspaceId?: string): void {
+    for (const k of [...this.listings.keys()]) if (!workspaceId || k.startsWith(`${workspaceId}:`)) this.listings.delete(k);
+    if (workspaceId) this.lastForcedListing.delete(workspaceId);
+    else this.lastForcedListing.clear();
+  }
+
+  /** One provider's model list, remembered for a few seconds so several pickers opening together make one request. */
+  private async providerListing(workspaceId: string, provider: ResolvedProvider, force: boolean): Promise<ModelListing> {
+    const key = `${workspaceId}:${provider.id}:${(provider.apiKey ?? '').slice(-6)}`;
+    const hit = this.listings.get(key);
+    if (!force && hit && Date.now() - hit.at < (hit.listing.live ? this.modelListTiming.ttlMs : this.modelListTiming.failedTtlMs)) return hit.listing;
+    const running = this.listingsInFlight.get(key);
+    if (running) return running; // a request already on its way is just as fresh
+    const task: Promise<ModelListing> = listProviderModels(provider, this.fetcher, this.config.gemini, {
+      googleKey: provider.id === 'google' ? provider.apiKey : undefined,
+      geminiBaseUrl: provider.id === 'google' && this.config.endpoints.gemini !== DEFAULT_ENDPOINTS.gemini ? this.config.endpoints.gemini : undefined,
+    })
+      .then((listing) => {
+        this.listings.set(key, { at: Date.now(), listing });
+        if (listing.live) this.modelCache.set(`${workspaceId}:${provider.id}`, { at: Date.now(), models: listing.models });
+        return listing;
+      })
+      .finally(() => {
+        if (this.listingsInFlight.get(key) === task) this.listingsInFlight.delete(key);
+      });
+    this.listingsInFlight.set(key, task);
+    return task;
   }
 
   private markModelWorking(workspaceId: string, id: string, model: string): void {

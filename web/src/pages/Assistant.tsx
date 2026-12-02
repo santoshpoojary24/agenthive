@@ -323,7 +323,7 @@ export default function Assistant() {
                 compact
                 provider={activeProvider}
                 model={activeModel}
-                autoLabel="Auto (fallback)"
+                label="AI model"
                 onChange={(next) => void updateAiChoice(next)}
               />
             </div>

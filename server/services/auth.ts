@@ -276,6 +276,36 @@ export class AuthService {
     this.audit.log({ actor: { type: 'user', id: userId, name: u.name }, action: 'user.password_changed', target: { type: 'user', id: userId } });
   }
 
+  /** The account for an email address, however it was typed, or nothing. */
+  findByEmail(emailRaw: string): UserRow | undefined {
+    return this.db.get<UserRow>('SELECT * FROM users WHERE email = ?', emailRaw.trim().toLowerCase());
+  }
+
+  /** A code for resetting this account's password was sent. Logged so the owner of the account can see it in their activity. */
+  noteResetRequested(user: UserRow, ip = ''): void {
+    this.audit.log({ actor: { type: 'system' }, action: 'user.password_reset_requested', target: { type: 'user', id: user.id }, ip: ip || undefined });
+  }
+
+  /**
+   * Sets a new password for someone who proved they own the email address with a one-time code (the caller checks the code).
+   * Every signed-in device is signed out, because whoever else had the old password, or a stolen session, must not keep access.
+   * Two-step sign-in is untouched: a code from the inbox does not replace the authenticator app.
+   */
+  async resetPassword(userId: string, next: string, ip = ''): Promise<void> {
+    const u = this.getUser(userId);
+    if (!u) return;
+    const problem = checkPassword(next, { email: u.email, name: u.name });
+    if (problem) throw badRequest(problem);
+    this.db.run('UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?', await hashPassword(next), nowIso(), userId);
+    this.db.run('DELETE FROM sessions WHERE user_id = ?', userId);
+    // They have just proved the address is theirs, so a lock caused by wrong guesses no longer applies.
+    this.guard.clear(LoginGuard.key('acct', u.email));
+    this.guard.clear(LoginGuard.key('mfa', userId));
+    // Any other code still waiting for this account (an older reset, a password change in progress) is now useless.
+    this.db.run('UPDATE auth_otp_challenges SET consumed_at = ? WHERE consumed_at IS NULL AND (email = ? OR user_id = ?)', nowIso(), u.email, userId);
+    this.audit.log({ actor: { type: 'user', id: userId, name: u.name }, action: 'user.password_reset', target: { type: 'user', id: userId }, ip: ip || undefined });
+  }
+
   async validatePasswordChange(userId: string, current: string | undefined, next: string): Promise<void> {
     const u = this.getUser(userId);
     if (!u) throw unauthorized();

@@ -98,7 +98,7 @@ export function PlatformTab() {
 
       <SafetyCheckCard />
 
-      <Card title="Health" hint="What this server needs to reach customers and sign people in.">
+      <Card id="health" title="Health" hint="What this server needs to reach customers and sign people in.">
         <ul className="divide-y divide-line text-sm">
           <li className="flex flex-wrap items-center justify-between gap-2 py-2">
             <span>
@@ -128,7 +128,7 @@ export function PlatformTab() {
         )}
       </Card>
 
-      <Card title="Instagram and WhatsApp webhooks" hint="Needed for WhatsApp. Optional for Instagram, which AgentHive checks every few seconds without a webhook; add one only for instant delivery. Paste these into your Meta app under Webhooks.">
+      <Card id="webhooks" title="Instagram and WhatsApp webhooks" hint="Needed for WhatsApp. Optional for Instagram, which AgentHive checks every few seconds without a webhook; add one only for instant delivery. Paste these into your Meta app under Webhooks.">
         <Field label="Instagram callback URL">
           <div className="flex gap-1.5">
             <Input readOnly value={p.webhooks.instagramCallbackUrl} className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />

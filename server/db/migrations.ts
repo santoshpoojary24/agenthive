@@ -1242,4 +1242,46 @@ ALTER TABLE conversations ADD COLUMN routing_note TEXT;
 ALTER TABLE conversations ADD COLUMN routing_at TEXT;
 `,
   },
+  {
+    id: 28,
+    name: 'auth_otp_password_reset_purpose',
+    // The table only accepted three purposes. "Forgot password" is a fourth.
+    sql: '',
+    run(db) {
+      const purposes = "'signup','phone_setup','password_change','password_reset'";
+      if (db.kind === 'postgres') {
+        db.exec('ALTER TABLE auth_otp_challenges DROP CONSTRAINT IF EXISTS auth_otp_challenges_purpose_check');
+        db.exec(`ALTER TABLE auth_otp_challenges ADD CONSTRAINT auth_otp_challenges_purpose_check CHECK (purpose IN (${purposes}))`);
+        return;
+      }
+      // SQLite cannot change a CHECK in place: build the table again and keep every row, so nobody in the middle of a
+      // sign-up or a password change has to ask for a new code because of an upgrade.
+      db.exec(`
+ALTER TABLE auth_otp_challenges RENAME TO auth_otp_challenges_old;
+DROP INDEX IF EXISTS idx_auth_otp_user;
+DROP INDEX IF EXISTS idx_auth_otp_expiry;
+CREATE TABLE auth_otp_challenges (
+  id TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL CHECK (purpose IN (${purposes})),
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email_code_hash TEXT NOT NULL,
+  phone_code_hash TEXT NOT NULL,
+  email_attempts INTEGER NOT NULL DEFAULT 0,
+  phone_attempts INTEGER NOT NULL DEFAULT 0,
+  email_verified_at TEXT,
+  phone_verified_at TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+INSERT INTO auth_otp_challenges (id, purpose, user_id, email, phone, email_code_hash, phone_code_hash, email_attempts, phone_attempts, email_verified_at, phone_verified_at, created_at, expires_at, consumed_at)
+  SELECT id, purpose, user_id, email, phone, email_code_hash, phone_code_hash, email_attempts, phone_attempts, email_verified_at, phone_verified_at, created_at, expires_at, consumed_at FROM auth_otp_challenges_old;
+DROP TABLE auth_otp_challenges_old;
+CREATE INDEX idx_auth_otp_user ON auth_otp_challenges(user_id, purpose, created_at);
+CREATE INDEX idx_auth_otp_expiry ON auth_otp_challenges(expires_at);
+`);
+    },
+  },
 ];

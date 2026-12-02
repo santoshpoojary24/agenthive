@@ -493,7 +493,7 @@ describe('multi-model selection across NVIDIA, Agents, Assistant and Engineer', 
 });
 
 describe('working-only models, external API keys & Playground', () => {
-  it('filters out broken/unavailable models from catalog, manages encrypted external keys, and runs Playground probes/prompts', async () => {
+  it('lists the provider’s chat models without spending anything, manages encrypted external keys, and runs Playground probes/prompts', async () => {
     const adhocSecret = 'gsk_adhoc_secret_998877';
     const savedSecret = 'gsk_saved_secret_112233';
     const badSecret = 'gsk_bad_secret_000000';
@@ -561,12 +561,14 @@ describe('working-only models, external API keys & Playground', () => {
       const { client, w, wid } = workspace;
       fundCredits(h, wid);
 
-      // 1. Catalog excludes broken-model-404 and non-chat models (antigravity-preview-05-2026)
+      // 1. The catalog offers what the provider lists, minus non-chat models (antigravity-preview-05-2026). Listing is free:
+      //    nothing is marked as working until a model has really answered.
       const catalog = await client.get(w('/ai/models'));
       assert.equal(catalog.status, 200);
       const nvidia = catalog.body.providers.find((p: any) => p.id === 'nvidia');
       assert.ok(nvidia.models.includes('meta/llama-3.3-70b-instruct'));
-      assert.ok(!nvidia.models.includes('broken-model-404'));
+      assert.ok(nvidia.models.includes('broken-model-404'), 'a model the provider lists is offered');
+      assert.deepEqual(nvidia.workingModels, []);
       assert.ok(!nvidia.models.includes('antigravity-preview-05-2026'));
 
       // 2. External key validation rejects bad schemes and credentialed URLs via validateUrlShape
@@ -603,13 +605,13 @@ describe('working-only models, external API keys & Playground', () => {
       assert.equal(listed.body.keys.length, 1);
       assert.ok(!JSON.stringify(listed.body).includes(savedSecret));
 
-      // 4. Custom external provider appears in /ai/models (only working models) & routes AI calls
+      // 4. Custom external provider appears in /ai/models with the models it lists & routes AI calls
       const catalogWithGroq = await client.get(w('/ai/models'));
       const groq = catalogWithGroq.body.providers.find((p: any) => p.id === 'groq');
       assert.ok(groq);
       assert.equal(groq.isExternal, true);
       assert.ok(groq.models.includes('llama-3.3-70b-versatile'));
-      assert.ok(!groq.models.includes('broken-model-404'));
+      assert.ok(!groq.models.includes('whisper-large-v3'), 'speech models are not chat models');
 
       const setPref = await client.put(w('/ai/provider'), { provider: 'groq', model: 'llama-3.3-70b-versatile' });
       assert.equal(setPref.status, 200, JSON.stringify(setPref.body));
@@ -630,8 +632,8 @@ describe('working-only models, external API keys & Playground', () => {
       assert.equal(groqStatus.quota.remaining, 92);
       assert.equal(groqStatus.quota.limit, 100);
       assert.equal(groqStatus.quota.percentUsed, 8);
-      assert.equal(groqStatus.usage.calls, 2, 'the catalog probe and live request are both metered');
-      assert.equal(groqStatus.usage.todayCalls, 2);
+      assert.equal(groqStatus.usage.calls, 1, 'only the live request is metered: listing models sends nothing');
+      assert.equal(groqStatus.usage.todayCalls, 1);
 
       // 5. Playground probes an ad-hoc external key before saving
       const probe = await client.post(w('/ai/playground/probe'), {

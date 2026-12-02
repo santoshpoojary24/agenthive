@@ -97,3 +97,39 @@ test('migration 24 replaces legacy razorpay_credits_wallet schema and preserves 
     db.close();
   }
 });
+
+test('migration 28 lets the one-time code table take "password_reset" and keeps the codes already in it', () => {
+  const db = openDb(':memory:');
+  try {
+    // Put the table back the way it was before: three purposes only, with a code in flight.
+    db.exec(`
+      DROP TABLE auth_otp_challenges;
+      CREATE TABLE auth_otp_challenges (
+        id TEXT PRIMARY KEY,
+        purpose TEXT NOT NULL CHECK (purpose IN ('signup','phone_setup','password_change')),
+        user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL, phone TEXT NOT NULL, email_code_hash TEXT NOT NULL, phone_code_hash TEXT NOT NULL,
+        email_attempts INTEGER NOT NULL DEFAULT 0, phone_attempts INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT, phone_verified_at TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT
+      );
+      CREATE INDEX idx_auth_otp_user ON auth_otp_challenges(user_id, purpose, created_at);
+      CREATE INDEX idx_auth_otp_expiry ON auth_otp_challenges(expires_at);
+    `);
+    const now = new Date().toISOString();
+    db.run(`INSERT INTO auth_otp_challenges (id, purpose, email, phone, email_code_hash, phone_code_hash, email_attempts, created_at, expires_at) VALUES ('otp_keep','signup','a@b.com','','h','',2,?,?)`, now, now);
+    assert.throws(() => db.run(`INSERT INTO auth_otp_challenges (id, purpose, email, phone, email_code_hash, phone_code_hash, created_at, expires_at) VALUES ('x','password_reset','a@b.com','','h','',?,?)`, now, now), /CHECK|constraint/i);
+    db.run('DELETE FROM _migrations WHERE id = ?', 28);
+
+    assert.equal(db.migrate(), 1);
+    const kept = db.get<{ purpose: string; email_attempts: number }>("SELECT purpose, email_attempts FROM auth_otp_challenges WHERE id = 'otp_keep'");
+    assert.deepEqual({ ...kept }, { purpose: 'signup', email_attempts: 2 });
+    db.run(`INSERT INTO auth_otp_challenges (id, purpose, email, phone, email_code_hash, phone_code_hash, created_at, expires_at) VALUES ('ok','password_reset','a@b.com','','h','',?,?)`, now, now);
+    assert.throws(() => db.run(`INSERT INTO auth_otp_challenges (id, purpose, email, phone, email_code_hash, phone_code_hash, created_at, expires_at) VALUES ('bad','something_else','a@b.com','','h','',?,?)`, now, now), /CHECK|constraint/i);
+    const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='auth_otp_challenges' AND name LIKE 'idx_%' ORDER BY name").map((r) => r.name);
+    assert.deepEqual(indexes, ['idx_auth_otp_expiry', 'idx_auth_otp_user']);
+    assert.equal(db.get("SELECT 1 AS x FROM sqlite_master WHERE name = 'auth_otp_challenges_old'"), undefined, 'no leftover table');
+    assert.equal(db.migrate(), 0, 'running it again changes nothing');
+  } finally {
+    db.close();
+  }
+});

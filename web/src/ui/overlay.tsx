@@ -65,10 +65,21 @@ function useGracefulClose(onClose: () => void) {
   return { closing, close };
 }
 
-export function Modal({ open, onClose, title, children, footer, width = 'max-w-lg', description }: { open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; width?: string }) {
+/**
+ * `locked` keeps the dialog open while something that must not be interrupted is happening (a payment, say):
+ * Escape, the backdrop and the close button then do nothing at all, instead of playing the exit animation and snapping back.
+ */
+export function Modal({ open, onClose, title, children, footer, width = 'max-w-lg', description, locked = false }: { open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; width?: string; locked?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const { closing, close } = useGracefulClose(onClose);
+  const { closing, close: graceful } = useGracefulClose(onClose);
+  // The key handler is set up once when the dialog opens and keeps the function it was given, so it must read the
+  // lock as it is now, not as it was then.
+  const lockedNow = useRef(locked);
+  lockedNow.current = locked;
+  const close = () => {
+    if (!lockedNow.current) graceful();
+  };
   useDialogBehavior(open, close, ref);
   if (!open) return null;
   return createPortal(
@@ -82,7 +93,7 @@ export function Modal({ open, onClose, title, children, footer, width = 'max-w-l
             </h2>
             {description && <p className="mt-1 text-sm text-muted">{description}</p>}
           </div>
-          <IconButton label="Close" onClick={close} className="-mr-2 -mt-1">
+          <IconButton label="Close" onClick={close} disabled={locked} className="-mr-2 -mt-1">
             <X size={18} />
           </IconButton>
         </div>

@@ -97,6 +97,7 @@ export async function createHarness(opts: { schedulerTickMs?: number; overrides?
     loginRatePer15Min: 100_000,
     twoFactorRatePer15Min: 100_000,
     otpSendRatePer15Min: 100_000,
+    otpVerifyRatePer15Min: 100_000,
     publicBookingRatePerHour: 100_000,
     brevo: { apiKey: 'test-brevo-key', senderEmail: 'noreply@example.com', senderName: 'AgentHive Test', smsSender: 'AGENTHIVE' },
     platform: { 'meta.app_secret': META_APP_SECRET },

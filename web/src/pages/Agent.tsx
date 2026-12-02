@@ -472,7 +472,10 @@ function ProfileTab({ agent }: { agent: Agent }) {
         provider={f.aiProvider}
         model={f.aiModel}
         disabled={ro}
-        autoLabel="Automatic (workspace default)"
+        label="AI model"
+        autoLabel="Follow the workspace choice"
+        autoHint="Uses the model chosen for the whole workspace, and switches by itself when one is busy."
+        hint="Pick a specific model only if this employee needs one."
         onChange={({ provider, model }) => setF((x) => ({ ...x, aiProvider: provider, aiModel: model }))}
       />
       <Check2 checked={f.canDelegate} onChange={(v) => set('canDelegate', v)} disabled={ro} label="Can hand work to colleagues when another employee is better suited" />

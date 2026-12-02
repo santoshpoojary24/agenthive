@@ -58,6 +58,7 @@ export function WorkspaceTab() {
         }}
       >
         <Card
+          id="about"
           title="About your business"
           hint="Your AI employees read this to understand who they work for. The clearer it is, the better their replies."
           footer={
@@ -102,6 +103,7 @@ export function WorkspaceTab() {
 
       {role === 'owner' && (
         <Card
+          id="delete"
           danger
           title="Delete this workspace"
           hint="Removes your team, conversations, knowledge, automations and every connected app. This cannot be undone."

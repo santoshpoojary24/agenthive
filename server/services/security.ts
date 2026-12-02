@@ -18,6 +18,8 @@ const ACTIVITY: Record<string, { label: string; bad?: boolean }> = {
   'user.login': { label: 'Signed in' },
   'user.login_failed': { label: 'Wrong password entered', bad: true },
   'user.password_changed': { label: 'Password changed' },
+  'user.password_reset_requested': { label: 'Someone asked for a password reset code by email' },
+  'user.password_reset': { label: 'Password reset with a code sent by email; every device was signed out' },
   'security.account_claimed': { label: 'Confirmed with Google: the old password, two-step sign-in and other devices were removed', bad: true },
   'security.locked': { label: 'Sign-in paused after too many wrong attempts', bad: true },
   'security.2fa_enabled': { label: 'Two-step sign-in turned on' },
@@ -244,7 +246,7 @@ export class SecurityService {
     const u = this.user(userId);
     const activity = this.db
       .all<{ action: string; ip: string | null; created_at: string }>(
-        `SELECT action, ip, created_at FROM audit_log WHERE target_type = 'user' AND target_id = ? AND (action LIKE 'security.%' OR action IN ('user.login','user.login_failed','user.password_changed')) ORDER BY id DESC LIMIT 30`,
+        `SELECT action, ip, created_at FROM audit_log WHERE target_type = 'user' AND target_id = ? AND (action LIKE 'security.%' OR action IN ('user.login','user.login_failed','user.password_changed','user.password_reset_requested','user.password_reset')) ORDER BY id DESC LIMIT 30`,
         userId,
       )
       .filter((a) => ACTIVITY[a.action])

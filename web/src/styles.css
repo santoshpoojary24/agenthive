@@ -309,3 +309,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
 @media (prefers-reduced-motion: reduce) {
   .eng-ring, .eng-bar, .eng-scan, .eng-code-line, .eng-cursor, .eng-blueprint { animation: none !important; }
 }
+
+/* A card that a link or a search result just took the person to: marked for a moment, without motion. */
+.flash-target { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: 12px; }

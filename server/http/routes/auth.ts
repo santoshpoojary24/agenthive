@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { RateLimiter } from '../../lib/rate-limit.ts';
 import { badRequest, forbidden, notFound, tooMany } from '../../lib/errors.ts';
+import { checkPassword } from '../../lib/password-policy.ts';
 import { publicUser } from '../../services/auth.ts';
 import { normalizeE164 } from '../../services/auth-otp.ts';
 import { safeReturn } from '../../services/oauth.ts';
@@ -43,7 +44,7 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
   const secondStepIpLimiter = new RateLimiter(15 * 60_000, svc.config.twoFactorRatePer15Min);
   const sensitiveLimiter = new RateLimiter(15 * 60_000, 20);
   const otpSendIpLimiter = new RateLimiter(15 * 60_000, svc.config.otpSendRatePer15Min);
-  const otpVerifyIpLimiter = new RateLimiter(15 * 60_000, 30);
+  const otpVerifyIpLimiter = new RateLimiter(15 * 60_000, svc.config.otpVerifyRatePer15Min);
   const limitOtpSend = (req: Request) => {
     if (!otpSendIpLimiter.take(req.ip || 'x')) throw tooMany('Too many verification code requests. Wait a few minutes and try again.');
   };
@@ -292,6 +293,49 @@ export function authRoutes(svc: Services, mw: ReturnType<typeof createAuthMiddle
         phoneCode: b.phoneCode,
       });
       await svc.auth.changePassword(req.user!.id, b.currentPassword, b.newPassword, req.user!.sessionId);
+      res.json({ ok: true });
+    }),
+  );
+
+  /**
+   * Forgot password, step 1: email a six-digit code. The answer is the same whether or not the address has an account
+   * (an unknown address gets a receipt that works like a real one but no email), so this cannot be used to find out who is a customer.
+   */
+  r.post(
+    '/password/forgot',
+    h(async (req, res) => {
+      limitOtpSend(req);
+      const b = parse(z.object({ email: Email }), req.body);
+      const user = svc.auth.findByEmail(b.email);
+      const receipt = await svc.authOtp.issue({ purpose: 'password_reset', email: b.email, deliver: Boolean(user) });
+      if (user) svc.auth.noteResetRequested(user, req.ip);
+      res.json(receipt);
+    }),
+  );
+
+  /**
+   * Forgot password, step 2: the code from the email and a new password. Nobody is signed in by this; it signs every device out,
+   * and the person signs in again (with their authenticator code too, if they use one).
+   */
+  r.post(
+    '/password/reset',
+    h(async (req, res) => {
+      limitOtpVerify(req);
+      const b = parse(
+        z.object({
+          email: Email,
+          challengeId: z.string().min(1).max(200),
+          emailCode: z.string().regex(/^\d{6}$/),
+          newPassword: z.string().min(1).max(200),
+        }),
+        req.body,
+      );
+      const user = svc.auth.findByEmail(b.email);
+      // A weak password is refused before the code is checked, so a typo does not use up one of the five tries.
+      const problem = checkPassword(b.newPassword, { email: b.email.trim().toLowerCase(), name: user?.name });
+      if (problem) throw badRequest(problem);
+      svc.authOtp.verify({ challengeId: b.challengeId, purpose: 'password_reset', email: b.email, emailCode: b.emailCode });
+      if (user) await svc.auth.resetPassword(user.id, b.newPassword, req.ip);
       res.json({ ok: true });
     }),
   );
